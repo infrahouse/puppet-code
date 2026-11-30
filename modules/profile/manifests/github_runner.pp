@@ -32,6 +32,11 @@ class profile::github_runner (
     package_directory_group  => $group,
   }
 
+  # SEC-46: terraform-aws-actions-runner versions that deliver the registration
+  # token over SSM set the fact registration_token_delivery to "ssm". Older ones
+  # set only registration_token_secret_prefix: the token is in the secret
+  # <prefix>-<instance id>, which the instance role can read.
+  $registration_token_delivery = pick_default($facts['registration_token_delivery'], 'secret')
   $registration_token_secret_prefix = $facts['registration_token_secret_prefix']
   $instance_id = $facts['ec2_metadata']['instance-id']
   $token_secret = "${registration_token_secret_prefix}-${instance_id}"
@@ -39,6 +44,7 @@ class profile::github_runner (
   class { 'profile::github_runner::register':
     runner_labels            => $runner_labels,
     runner_package_directory => $runner_package_directory,
+    token_delivery           => $registration_token_delivery,
     token_secret             => $token_secret,
     org                      => $org,
     url                      => $url,
