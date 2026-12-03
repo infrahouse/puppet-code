@@ -26,8 +26,12 @@
 #   'ssm': the registration Lambda delivers it over SSM, encrypted to a key the
 #   instance makes for that delivery. The exec runs as root, because only root
 #   can read that key, and the toolkit runs config.sh as $user. The toolkit
-#   waits up to 300 seconds for the delivery, and deletes the key and the
-#   ciphertext whatever happens. The instance role has no access to the token.
+#   waits up to 600 seconds for the delivery, and deletes the key and the
+#   ciphertext whatever happens. The wait is that long because Puppet may start
+#   it before the Lambda has even asked the instance for the key, and the
+#   Lambda delivers within 600 seconds of the launch hook firing, or abandons
+#   the instance. Usually the token is already there and the toolkit picks it
+#   up at once. The instance role has no access to the token.
 #   'secret': the token is in the secret $token_secret, which the instance role
 #   can read. The exec runs as $user, and the toolkit deletes the secret after a
 #   successful registration. This is how terraform-aws-actions-runner 6.1.0 and
@@ -62,9 +66,11 @@ class profile::github_runner::register (
   $labels_arg = join($labels.map |$label| { "--label ${label}" }, ' ')
 
   if $token_delivery == 'ssm' {
-    # The toolkit's own default too, given here so the exec's timeout below
-    # visibly covers it.
-    $token_wait = 300
+    # Longer than the toolkit's default of 300 seconds: it matches the 600
+    # seconds the registration Lambda gives itself from the launch hook firing
+    # (see the class doc). Given here so the exec's timeout below visibly
+    # covers it.
+    $token_wait = 600
 
     # Runs as root, because only root can read the delivered key; the toolkit
     # runs config.sh as $user. A runner that registered with a delivered token
@@ -77,7 +83,7 @@ class profile::github_runner::register (
 --registration-token-wait ${token_wait} --runner-user ${user} \
 --actions-runner-code-path ${runner_package_directory} ${labels_arg} ${url}",
       creates => "${runner_package_directory}/.credentials",
-      timeout => 420,
+      timeout => 720,
       require => [
         Exec[extract_runner_package],
         Package['infrahouse-toolkit'],
