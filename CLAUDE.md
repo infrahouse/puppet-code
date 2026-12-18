@@ -116,20 +116,21 @@ This uses a Docker container to run `dch` (Debian changelog tool).
 
 ## CI/CD
 
+Both call infrahouse/workflows' `debian-package.yml` at `v1` (its README documents it), which runs this
+repository's Makefile on `ubuntu-24.04` for `noble`: `make install-infrahouse-repo`, `make bootstrap`, then
+`OS_VERSION=noble make package`. `make bootstrap` installs everything the build needs beyond the runner image;
+`build-essential` is there because `debuild` requires it and the image lacks it. A change to the build belongs in the
+Makefile, not in the workflows.
+
 ### Continuous Integration (CI.yml)
 
-Triggered on pull requests to `main`:
-- Runs on Ubuntu 24.04
-- Tests against multiple Ubuntu codenames (noble, oracular)
-- Installs InfraHouse APT repository
-- Builds the package
+Triggered on pull requests to `main`: builds the package, without AWS and without publishing (`publish: false`).
 
 ### Continuous Deployment (CD.yml)
 
-Triggered on push to `main` or manual workflow dispatch:
-- Builds packages for multiple Ubuntu codenames
-- Publishes Debian packages to S3-backed APT repository using `ih-s3-reprepro`
-- Supports debug mode with tmate SSH access
+Triggered on push to `main` or manual workflow dispatch: builds the package, then, with the role
+`ih-tf-puppet-code-github`, publishes it with `ih-s3-reprepro includedeb` to the `infrahouse-release-noble` APT
+repository.
 
 ## Installation
 

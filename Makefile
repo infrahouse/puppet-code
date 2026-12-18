@@ -34,7 +34,8 @@ hooks:  ## Instance git hooks
 	test -L .git/hooks/pre-commit || ln -fs ../../hooks/pre-commit .git/hooks/pre-commit
 
 bootstrap:  ## Install dependencies
-	apt-get -y install devscripts \
+	apt-get -y install build-essential \
+		devscripts \
 		debhelper
 
 all:
