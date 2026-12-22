@@ -1,0 +1,11 @@
+#!/bin/bash
+# Stand-in for the AWS CLI: fails a subcommand as many times as $WORLD/fail_<subcommand> says, then succeeds.
+clock=$(< "$WORLD/clock")
+{ printf '%s\taws' "$clock"; printf '\t%s' "$@"; printf '\n'; } >> "$WORLD/calls"
+
+failures=$(< "$WORLD/fail_$2")
+if ((failures > 0)); then
+  echo $((failures - 1)) > "$WORLD/fail_$2"
+  echo "An error occurred (Throttling) when calling the operation: Rate exceeded" >&2
+  exit 254
+fi

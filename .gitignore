@@ -14,6 +14,10 @@ vendor/*
 .bundle/*
 
 .idea
+
+# Python
+__pycache__/
+.pytest_cache/
 /debian/.debhelper/
 /debian/puppet-code/
 /debian/puppet-code.substvars

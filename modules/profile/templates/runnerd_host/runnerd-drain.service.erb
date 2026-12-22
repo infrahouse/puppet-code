@@ -1,0 +1,27 @@
+# <%= @service_file %> -- managed by Puppet (profile::runnerd_host::drain). Do not edit.
+[Unit]
+Description=Drain runnerd when the Auto Scaling group ends this host
+Documentation=https://github.com/infrahouse/terraform-aws-actions-runner/blob/main/docs/runnerd.md
+# No Before= or After= on runnerd.service. Between two units with an order, systemd runs a stop before a start, so a
+# drain that is started again while runnerd drains would wait for runnerd's stop to end, without a heartbeat. After 30
+# minutes the group would end the host, and the jobs with it.
+Wants=network-online.target
+After=network-online.target
+# No limit to the restarts.
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+EnvironmentFile=<%= @environment_file %>
+StateDirectory=<%= @state_directory %>
+ExecStart=<%= @script %>
+SyslogIdentifier=runnerd-drain
+# The script exits 0 only once it has completed the lifecycle action. Ended by a signal before that, it fails,
+# so `systemctl stop` leaves the unit failed. Puppet starts it again.
+Restart=on-failure
+RestartSec=10
+# Then the unit stays active: were it stopped, a Puppet run would start it, to complete the action a second time.
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

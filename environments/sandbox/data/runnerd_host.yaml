@@ -1,0 +1,7 @@
+---
+classes:
+  - role::runnerd_host
+
+# The name the image's slots are built under: runnerd-1 to runnerd-<slots>. The image and this must agree, or runnerd
+# finds no slot to restore. What differs per pool comes from the `runnerd` fact.
+profile::runnerd_host::slot_host: "runnerd"

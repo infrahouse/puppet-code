@@ -1,0 +1,32 @@
+#!/bin/bash
+# Stand-in for curl: the instance metadata of the world in $WORLD (see test_runnerd_drain.py).
+clock=$(< "$WORLD/clock")
+{ printf '%s\tcurl' "$clock"; printf '\t%s' "$@"; printf '\n'; } >> "$WORLD/calls"
+
+state=''
+while read -r from value; do
+  ((clock >= from)) && state=$value
+done < "$WORLD/lifecycle"
+if [[ "$state" == ERROR ]]; then
+  echo "curl: (28) Connection timed out after 5000 milliseconds" >&2
+  exit 28
+fi
+
+url=${!#}
+case "$url" in
+  http://169.254.169.254/latest/api/token)
+    [[ " $* " == *" --request PUT "* && "$*" == *"X-aws-ec2-metadata-token-ttl-seconds: "* ]] || exit 22
+    printf 'imds-token'
+    ;;
+  http://169.254.169.254/latest/meta-data/autoscaling/target-lifecycle-state)
+    if [[ "$*" != *"X-aws-ec2-metadata-token: imds-token"* ]]; then
+      echo "curl: (22) The requested URL returned error: 401" >&2
+      exit 22
+    fi
+    printf '%s' "$state"
+    ;;
+  *)
+    echo "curl: (22) The requested URL returned error: 404" >&2
+    exit 22
+    ;;
+esac

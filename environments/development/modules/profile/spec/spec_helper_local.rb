@@ -1,0 +1,71 @@
+# frozen_string_literal: true
+
+# The facts of a runnerd host. facterdb, at the version the Gemfile pins, has none for Ubuntu 24.04.
+#
+# @param runnerd [Hash] The `runnerd` fact, as terraform-aws-actions-runner's docs/runnerd.md tables it.
+# @param environment [String] The host's Puppet environment.
+# @return [Hash] The facts.
+def runnerd_host_facts(runnerd, environment: 'production')
+  {
+    'os' => {
+      'name' => 'Ubuntu',
+      'family' => 'Debian',
+      'architecture' => 'amd64',
+      'release' => { 'full' => '24.04', 'major' => '24.04' },
+      'distro' => {
+        'id' => 'Ubuntu',
+        'codename' => 'noble',
+        'description' => 'Ubuntu 24.04.3 LTS',
+        'release' => { 'full' => '24.04', 'major' => '24.04' },
+      },
+    },
+    'kernel' => 'Linux',
+    'networking' => {
+      'hostname' => 'ip-10-1-2-3',
+      'domain' => 'us-west-1.compute.internal',
+      'fqdn' => 'ip-10-1-2-3.us-west-1.compute.internal',
+      'ip' => '10.1.2.3',
+    },
+    'memory' => { 'system' => { 'total_bytes' => 16_542_318_592 } },
+    'mountpoints' => { '/' => { 'available_bytes' => 40_000_000_000 } },
+    'ec2_metadata' => { 'instance-id' => 'i-0123456789abcdef0', 'placement' => { 'region' => 'us-west-1' } },
+    'puppet_role' => 'runnerd_host',
+    'puppet_environment' => environment,
+    'ih-puppet' => {
+      'debug' => false,
+      'root-directory' => '/opt/puppet-code',
+      'environmentpath' => '{root_directory}/environments',
+      'hiera-config' => '{root_directory}/environments/{environment}/hiera.yaml',
+      'module-path' => '{root_directory}/environments/{environment}/modules:{root_directory}/modules',
+      'cancel_instance_refresh_on_error' => false,
+    },
+    'runnerd' => runnerd,
+  }
+end
+
+# The `runnerd` fact of a pool.
+#
+# @return [Hash] The fact, with every key that docs/runnerd.md tables.
+def runnerd_fact
+  {
+    'github_org_name' => 'infrahouse',
+    'github_app_id' => 123_456,
+    'github_app_kms_key_arn' => 'arn:aws:kms:us-west-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab',
+    'labels' => ['self-hosted', 'Linux', 'X64', 'installation_id:6f1c0a52', 'noble', 'ci'],
+    'slots' => 3,
+    'slot_vcpus' => 2,
+    'slot_memory_gb' => 4,
+    'termination_hook_name' => 'drain',
+    'asg_name' => 'actions-runner-runnerd-AbC123',
+    'aws_region' => 'us-west-1',
+  }
+end
+
+# The service provider a host has. Puppet picks one by what runs as process 1, so where the specs run without systemd
+# (a container, a Mac), it would pick another one, which can't mask a unit as profile::puppet_apply does.
+RSpec.configure do |config|
+  config.before do
+    service = Puppet::Type.type(:service)
+    allow(service).to receive(:defaultprovider).and_return(service.provider(:systemd))
+  end
+end

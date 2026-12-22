@@ -86,6 +86,20 @@ sudo ih-puppet \
     --module-path {root_directory}/environments/{environment}/modules:{root_directory}/modules apply
 ```
 
+### Running the Tests
+
+`profile::runnerd_host` and `role::runnerd_host` have rspec-puppet tests, and the host's drain script has a pytest suite
+in `tests/runnerd_drain`, with stand-ins for `curl`, `systemctl` and `aws`:
+```bash
+make test-spec   # needs Ruby 3.2 and Bundler
+make test-drain  # needs pytest
+```
+
+No Makefile target may be named `test` or `check`: debhelper would run it in the package's build.
+
+The class, its files, templates and specs are the same in the three profile trees (`modules/profile` and the development
+and sandbox environments' `modules/profile`). Change them together.
+
 ### Building Packages
 
 Build a Debian package:
@@ -169,6 +183,7 @@ Roles define server types:
 - `mta`: Mail transfer agent
 - `terraformer`: Terraform runner
 - `openvpn_server`: OpenVPN server
+- `runnerd_host`: runnerd host: GitHub Actions runners, a Multipass VM per job
 - `elastic_master`: Elasticsearch master node
 - `elastic_data`: Elasticsearch data node
 - `bookstack`: BookStack wiki
@@ -190,3 +205,6 @@ Key technical profiles:
 - `postfix`: Mail server configuration
 - `elastic/*`: Elasticsearch components (config, service, TLS, backups, etc.)
 - `github_runner/*`: GitHub Actions runner components (user, registration, service)
+- `runnerd_host`: runnerd's config from the host's `runnerd` fact, and its services. Never restarts runnerd, its rules'
+  unit or multipassd
+- `runnerd_host/*`: the drain on the Auto Scaling group's termination, and the release repository's one source
