@@ -55,7 +55,7 @@ describe 'profile::runnerd_host' do
         runnerd_fact.merge(
           'github_org_name' => 'acme", "token_file": "/etc/passwd',
           'github_app_id' => 7,
-          'github_app_kms_key_arn' => 'arn:aws:kms:eu-west-1:210987654321:alias/runners',
+          'github_app_kms_key_arn' => 'arn:aws:kms:eu-west-1:111122223333:alias/runners',
           'labels' => ['self-hosted', "a \"quoted\" label\\\n"],
           'slots' => 6,
           'slot_vcpus' => 4,
@@ -78,7 +78,7 @@ describe 'profile::runnerd_host' do
           'token_command' => [
             '/usr/local/bin/ih-github', 'runner-app-token',
             '--app-id', '7',
-            '--kms-key-arn', 'arn:aws:kms:eu-west-1:210987654321:alias/runners',
+            '--kms-key-arn', 'arn:aws:kms:eu-west-1:111122223333:alias/runners',
             '--org', 'acme", "token_file": "/etc/passwd'
           ],
           'reset' => 'snapshot',
