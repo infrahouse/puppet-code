@@ -70,6 +70,7 @@ packages, InfraHouse toolkit, Puppet apply wrapper, swap, accounts, and sudo.
 | `jumphost` | SSH bastion host |
 | `mta` | Mail transfer agent |
 | `openvpn_server` | OpenVPN server |
+| `runnerd_host` | [runnerd](https://github.com/infrahouse/runnerd) host: GitHub Actions runners, a VM per job |
 | `teleport` | Teleport access proxy |
 | `terraformer` | Terraform runner |
 | `webserver` | Web server |
@@ -130,6 +131,23 @@ Apply Puppet code on the current machine (requires `ih-puppet`):
 
 ```bash
 make test-puppet
+```
+
+### Run the Tests
+
+The `runnerd_host` role has two sets of tests. The package's build runs neither.
+
+```bash
+# rspec-puppet, in each module that has specs. Needs Ruby 3.2, as in puppet-agent, and Bundler.
+make test-spec
+# The host's drain on the Auto Scaling group's termination, with stand-ins for curl, systemctl and aws. Needs pytest.
+make test-drain
+```
+
+Without Ruby 3.2 on the machine, run the first one in a container:
+
+```bash
+docker run --rm -v "$PWD:/puppet-code" -w /puppet-code ruby:3.2 make test-spec
 ```
 
 ### Build a Package
