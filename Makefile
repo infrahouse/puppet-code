@@ -22,7 +22,8 @@ export PRINT_HELP_PYSCRIPT
 
 BROWSER := python -c "$$BROWSER_PYSCRIPT"
 OS_VERSION ?= noble
-PUPPET_ENV := $(shell sudo /opt/puppetlabs/bin/facter -p puppet_environment)
+# Not :=, which would run sudo at every make, whatever the target.
+PUPPET_ENV = $(shell sudo /opt/puppetlabs/bin/facter -p puppet_environment)
 PWD := $(shell pwd)
 INSTALL_DIR = "/opt/puppet-code"
 
