@@ -1,0 +1,5 @@
+#!/bin/bash
+# Stand-in for sleep: moves the world's clock on at once, and kills the script at the world's end.
+clock=$(($(< "$WORLD/clock") + $1))
+echo "$clock" > "$WORLD/clock"
+((clock < $(< "$WORLD/end"))) || kill -KILL "$PPID"

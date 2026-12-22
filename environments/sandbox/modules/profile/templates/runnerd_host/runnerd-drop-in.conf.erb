@@ -1,0 +1,6 @@
+# <%= @drop_in %> -- managed by Puppet (profile::runnerd_host::drain). Do not edit.
+#
+# runnerd-drain creates this file when the Auto Scaling group is ending the host. From then on systemd skips every start
+# of runnerd: Puppet's, Restart='s, a boot's.
+[Unit]
+ConditionPathExists=!<%= @marker %>

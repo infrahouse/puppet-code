@@ -1,0 +1,38 @@
+#!/bin/bash
+# Stand-in for systemctl: runnerd.service in the world in $WORLD (see test_runnerd_drain.py). It drains for
+# drain_seconds after a stop, then turns stopped_state.
+clock=$(< "$WORLD/clock")
+[[ -e "$TERMINATING_MARKER" ]] && marker=marker || marker=no-marker
+{ printf '%s\tsystemctl' "$clock"; printf '\t%s' "$@"; printf '\t%s\n' "$marker"; } >> "$WORLD/calls"
+
+state=$(< "$WORLD/runnerd")
+case "$*" in
+  "is-active runnerd.service")
+    if [[ "$state" == deactivating ]] && ((clock - $(< "$WORLD/stopped_at") >= $(< "$WORLD/drain_seconds"))); then
+      state=$(< "$WORLD/stopped_state")
+      echo "$state" > "$WORLD/runnerd"
+    fi
+    echo "$state"
+    [[ "$state" == active ]] || exit 3
+    ;;
+  "stop --no-block runnerd.service")
+    failures=$(< "$WORLD/fail_stop")
+    lost=$(< "$WORLD/lost_stops")
+    if ((failures > 0)); then
+      echo $((failures - 1)) > "$WORLD/fail_stop"
+      echo "Failed to stop runnerd.service: Connection timed out" >&2
+      exit 1
+    elif ((lost > 0)); then
+      echo $((lost - 1)) > "$WORLD/lost_stops"
+    elif [[ "$state" == active ]]; then
+      echo deactivating > "$WORLD/runnerd"
+      echo "$clock" > "$WORLD/stopped_at"
+    elif [[ "$state" == activating ]]; then
+      cat "$WORLD/stopped_state" > "$WORLD/runnerd"
+    fi
+    ;;
+  *)
+    echo "Unknown command verb" >&2
+    exit 1
+    ;;
+esac
