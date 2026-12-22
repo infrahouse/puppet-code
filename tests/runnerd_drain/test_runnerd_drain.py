@@ -88,6 +88,7 @@ class World:
             stopped_state="inactive",
             lost_stops=0,
             fail_stop=0,
+            signal="999999 none",
         )
         self._write(f"fail_{HEARTBEAT}", "0\n")
         self._write(f"fail_{COMPLETE}", "0\n")
@@ -312,6 +313,27 @@ def test_killed_in_the_drain(world: World) -> None:
     assert [call.second for call in world.aws(HEARTBEAT)] == [0, 300, 400, 700]
     assert len(world.aws(COMPLETE)) == 1
     assert_drained(world, completed_at=1000)
+
+
+@pytest.mark.parametrize("name", ["HUP", "INT", "TERM"])
+@pytest.mark.parametrize("state, second", [("waiting", 30), ("draining", 200), ("completing", 520)])
+def test_ended_by_a_signal(world: World, name: str, state: str, second: int) -> None:
+    """
+    Ended by a signal before the completion, the script fails, and started again it carries on.
+
+    It must not end by the signal itself: systemd takes that for a clean end, and doesn't start the unit again.
+    """
+    world.set(lifecycle="0 InService\n100 Terminated", drain_seconds=400, signal=f"{second} {name}")
+    world.fail(COMPLETE, times=3)
+    code = world.run()
+    # bash 3.2, macOS's, doesn't run the trap for an INT that comes during a command: it carries on to the completion.
+    if code or name != "INT":
+        assert code == 1
+        assert world.marker.exists() == (state != "waiting")
+        assert not world.aws(COMPLETE) or state == "completing"
+        assert world.run() == 0
+    assert len(world.stops) == 1
+    assert_drained(world, completed_at=530)
 
 
 def test_names_from_the_environment(world: World) -> None:

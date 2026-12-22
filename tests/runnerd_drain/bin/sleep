@@ -1,5 +1,11 @@
 #!/bin/bash
-# Stand-in for sleep: moves the world's clock on at once, and kills the script at the world's end.
+# Stand-in for sleep: moves the world's clock on at once, sends the script the world's signal when it is due, once, and
+# kills the script at the world's end.
 clock=$(($(< "$WORLD/clock") + $1))
 echo "$clock" > "$WORLD/clock"
+read -r due signal < "$WORLD/signal"
+if ((clock >= due)); then
+  echo "999999 none" > "$WORLD/signal"
+  kill -s "$signal" "$PPID"
+fi
 ((clock < $(< "$WORLD/end"))) || kill -KILL "$PPID"

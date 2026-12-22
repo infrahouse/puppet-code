@@ -16,7 +16,8 @@ EnvironmentFile=<%= @environment_file %>
 StateDirectory=<%= @state_directory %>
 ExecStart=<%= @script %>
 SyslogIdentifier=runnerd-drain
-# The script exits 0 only once it has completed the lifecycle action.
+# The script exits 0 only once it has completed the lifecycle action. Ended by a signal before that, it fails,
+# so `systemctl stop` leaves the unit failed. Puppet starts it again.
 Restart=on-failure
 RestartSec=10
 # Then the unit stays active: were it stopped, a Puppet run would start it, to complete the action a second time.

@@ -19,6 +19,10 @@
 # Not -e: an error is logged and tried again, it never ends the script.
 set -uo pipefail
 
+# Ended by one of these before the completion, exit non-zero: systemd takes a process that such a signal ends for one
+# that is done, and wouldn't start it again.
+trap 'exit 1' HUP INT TERM
+
 # How often to look at the lifecycle state, then at runnerd, and to retry whatever failed.
 readonly POLL_SECONDS=10
 # Polls between two heartbeats: 5 minutes. The hook's heartbeat timeout is 30, so several can fail in a row. Counted in
