@@ -73,6 +73,14 @@ test-puppet:
 		--module-path {root_directory}/environments/{environment}/modules:{root_directory}/modules apply
 
 # Not `test` or `check`: debhelper would run a target of that name in the package's build.
+SPEC_MODULES := modules/profile modules/role environments/development/modules/profile environments/sandbox/modules/profile
+
+.PHONY: test-spec
+test-spec:  ## Run the modules' rspec-puppet tests
+	for module in $(SPEC_MODULES); do \
+		(cd $$module && bundle install --quiet && bundle exec rake spec) || exit 1; \
+	done
+
 .PHONY: test-drain
 test-drain:  ## Run the tests of the runnerd host's drain
 	python3 -m pytest tests/runnerd_drain
