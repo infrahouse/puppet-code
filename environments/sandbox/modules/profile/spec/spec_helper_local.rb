@@ -1,11 +1,11 @@
 # frozen_string_literal: true
 
-# The facts of a runnerd host. facterdb, at the version the Gemfile pins, has none for Ubuntu 24.04.
+# The facts that a host of any role has. facterdb, at the version the Gemfile pins, has none for Ubuntu 24.04.
 #
-# @param runnerd [Hash] The `runnerd` fact, as terraform-aws-actions-runner's docs/runnerd.md tables it.
+# @param role [String] The host's Puppet role: the name of its file in Hiera.
 # @param environment [String] The host's Puppet environment.
 # @return [Hash] The facts.
-def runnerd_host_facts(runnerd, environment: 'production')
+def host_facts(role, environment: 'production')
   {
     'os' => {
       'name' => 'Ubuntu',
@@ -29,7 +29,7 @@ def runnerd_host_facts(runnerd, environment: 'production')
     'memory' => { 'system' => { 'total_bytes' => 16_542_318_592 } },
     'mountpoints' => { '/' => { 'available_bytes' => 40_000_000_000 } },
     'ec2_metadata' => { 'instance-id' => 'i-0123456789abcdef0', 'placement' => { 'region' => 'us-west-1' } },
-    'puppet_role' => 'runnerd_host',
+    'puppet_role' => role,
     'puppet_environment' => environment,
     'ih-puppet' => {
       'debug' => false,
@@ -39,8 +39,16 @@ def runnerd_host_facts(runnerd, environment: 'production')
       'module-path' => '{root_directory}/environments/{environment}/modules:{root_directory}/modules',
       'cancel_instance_refresh_on_error' => false,
     },
-    'runnerd' => runnerd,
   }
+end
+
+# The facts of a runnerd host.
+#
+# @param runnerd [Hash] The `runnerd` fact, as terraform-aws-actions-runner's docs/runnerd.md tables it.
+# @param environment [String] The host's Puppet environment.
+# @return [Hash] The facts.
+def runnerd_host_facts(runnerd, environment: 'production')
+  host_facts('runnerd_host', environment: environment).merge('runnerd' => runnerd)
 end
 
 # The `runnerd` fact of a pool.

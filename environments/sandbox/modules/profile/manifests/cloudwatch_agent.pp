@@ -9,22 +9,33 @@
 # Service-specific classes should include this class and pass their
 # extra_logs and extra_procstat parameters for service-specific collection.
 #
+# A change of the rendered config restarts the agent on every host of the roles
+# that use this class, so a parameter's default leaves the config as it is.
+#
 # @param cloudwatch_log_group CloudWatch log group name (required)
 # @param cloudwatch_namespace CloudWatch metrics namespace (required)
 # @param extra_logs Array of service-specific log configs [{path, stream}]
 # @param extra_procstat Array of additional process patterns to monitor
+# @param common_procstat Array of process patterns that every service monitors.
+#   Empty for a role whose hosts have no auditd, where its count is always 0.
 # @param audit_log_file Path to the audit log file
 # @param audit_log_dir Path to the audit log directory
 # @param config_file Path to the CloudWatch agent config file
+# @param aggregation_dimensions Array of arrays of dimension names. For each
+#   inner array, the agent publishes every metric once more, with only these
+#   dimensions: [['AutoScalingGroupName']] adds a series per metric for the
+#   whole group. It can't be limited to one metric. Empty: per host only.
 #
 class profile::cloudwatch_agent (
   String $cloudwatch_log_group,
   String $cloudwatch_namespace,
   Array  $extra_logs            = [],
   Array  $extra_procstat        = [],
+  Array  $common_procstat       = ['auditd'],
   String $audit_log_file        = '/var/log/audit/audit.log',
   String $audit_log_dir         = '/var/log/audit',
   String $config_file           = '/etc/aws/amazon-cloudwatch-agent.json',
+  Array[Array[String[1]]] $aggregation_dimensions = [],
 ) {
 
   # Common logs collected by all services
@@ -36,9 +47,6 @@ class profile::cloudwatch_agent (
     { 'path' => '/var/log/dpkg.log', 'stream' => 'system/packages' },
     { 'path' => '/opt/aws/amazon-cloudwatch-agent/logs/amazon-cloudwatch-agent.log', 'stream' => 'cloudwatch/agent' },
   ]
-
-  # Common process patterns monitored by all services
-  $common_procstat = ['auditd']
 
   # Merge common + service-specific
   $all_logs = $common_logs + $extra_logs
