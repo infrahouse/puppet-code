@@ -88,8 +88,9 @@ sudo ih-puppet \
 
 ### Running the Tests
 
-`profile::runnerd_host` and `role::runnerd_host` have rspec-puppet tests, and the host's drain script has a pytest suite
-in `tests/runnerd_drain`, with stand-ins for `curl`, `systemctl` and `aws`:
+`profile::runnerd_host`, `profile::github_runner`'s CloudWatch agent, the shared `profile::cloudwatch_agent`, and the
+roles `runnerd_host` and `github_runner` have rspec-puppet tests. The runnerd host's drain script has a pytest suite in
+`tests/runnerd_drain`, with stand-ins for `curl`, `systemctl` and `aws`:
 ```bash
 make test-spec   # needs Ruby 3.2 and Bundler
 make test-drain  # needs pytest
@@ -97,8 +98,8 @@ make test-drain  # needs pytest
 
 No Makefile target may be named `test` or `check`: debhelper would run it in the package's build.
 
-The class, its files, templates and specs are the same in the three profile trees (`modules/profile` and the development
-and sandbox environments' `modules/profile`). Change them together.
+These classes, their files, templates and specs are the same in the three profile trees (`modules/profile` and the
+development and sandbox environments' `modules/profile`). Change them together.
 
 ### Building Packages
 
@@ -204,7 +205,10 @@ Key technical profiles:
 - `letsencrypt`: Let's Encrypt SSL certificates
 - `postfix`: Mail server configuration
 - `elastic/*`: Elasticsearch components (config, service, TLS, backups, etc.)
-- `github_runner/*`: GitHub Actions runner components (user, registration, service)
+- `github_runner/*`: GitHub Actions runner components (user, registration, service, CloudWatch agent)
+- `github_runner::cloudwatch_agent`: ships the runner host's logs and metrics, disk use per host and per Auto Scaling
+  group among them. The fact `github_runner` turns it on, with the log group in `cloudwatch_log_group`. Its header is
+  the contract with terraform-aws-actions-runner
 - `runnerd_host`: runnerd's config from the host's `runnerd` fact, and its services. Never restarts runnerd, its rules'
   unit or multipassd
 - `runnerd_host/*`: the drain on the Auto Scaling group's termination, and the release repository's one source
