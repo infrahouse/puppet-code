@@ -69,7 +69,7 @@ def runnerd_fact
   }
 end
 
-# The facts of a GitHub Actions runner host, as terraform-aws-actions-runner 6 passes them.
+# The facts of a GitHub Actions runner host, as terraform-aws-actions-runner 7.0.0 and later pass them.
 #
 # @param github_runner [Hash, nil] The `github_runner` fact. nil: the host has no such fact, as from a module that
 #   doesn't pass it yet.
