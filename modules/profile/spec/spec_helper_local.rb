@@ -69,6 +69,25 @@ def runnerd_fact
   }
 end
 
+# The facts of a GitHub Actions runner host, as terraform-aws-actions-runner 6 passes them.
+#
+# @param github_runner [Hash, nil] The `github_runner` fact. nil: the host has no such fact, as from a module that
+#   doesn't pass it yet.
+# @param environment [String] The host's Puppet environment.
+# @return [Hash] The facts.
+def github_runner_facts(github_runner = nil, environment: 'production')
+  host_facts('gha_runner', environment: environment).merge(
+    {
+      'labels' => ['aws_region:us-west-1', 'installation_id:6f1c0a52'],
+      'registration_token_delivery' => 'ssm',
+      'bootstrap_hookname' => 'bootstrap',
+      'deregistration_hookname' => 'deregistration',
+      'instance_role_name' => 'actions-runner-AbC123',
+      'github_runner' => github_runner,
+    }.compact,
+  )
+end
+
 # The service provider a host has. Puppet picks one by what runs as process 1, so where the specs run without systemd
 # (a container, a Mac), it would pick another one, which can't mask a unit as profile::puppet_apply does.
 RSpec.configure do |config|
