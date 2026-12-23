@@ -1,0 +1,5 @@
+# What a site sets for its runners. This repository has it for development only: production's hosts take it from
+# infrahouse-puppet-data.
+---
+profile::github_runner::url: "https://github.com/infrahouse"
+profile::github_runner::org: "infrahouse"

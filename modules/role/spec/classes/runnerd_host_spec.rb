@@ -2,42 +2,13 @@
 
 require 'spec_helper'
 require 'json'
-require 'tmpdir'
+require 'support/environment'
 
-# The role as a host compiles it: each environment's site.pp, Hiera and module path, as ih-puppet passes them.
 describe 'role::runnerd_host' do
-  root = File.expand_path('../../../..', __dir__)
-  fixtures = File.join(root, 'modules/role/spec/fixtures/modules')
-
   ['production', 'development', 'sandbox'].each do |environment|
     context "in #{environment}" do
-      directory = File.join(root, 'environments', environment)
+      include_context 'with an environment', environment
 
-      # The environment's modules, the shared ones, then the fixtures. The first two go by links, because the fixtures
-      # are under modules/role: Puppet refuses a class of the module apt in a file that lies in the module role. The
-      # links live as long as the context: rspec-puppet keeps a catalogue for the next example with the same facts.
-      before(:all) do
-        @links = Dir.mktmpdir
-        paths = [directory, root].map.with_index do |parent, index|
-          File.join(@links, index.to_s).tap { |link| File.symlink(File.join(parent, 'modules'), link) }
-        end
-        @module_path = [*paths.select { |path| File.directory?(path) }, fixtures].join(':')
-      end
-
-      after(:all) { FileUtils.remove_entry(@links) }
-
-      # rspec-puppet reads the module path from its configuration only, not from a `let`.
-      around do |example|
-        before = RSpec.configuration.module_path
-        RSpec.configuration.module_path = @module_path
-        example.run
-      ensure
-        RSpec.configuration.module_path = before
-      end
-
-      let(:hiera_config) { File.join(directory, 'hiera.yaml') }
-      # The role comes from the environment's Hiera, by site.pp, and not from this describe.
-      let(:pre_condition) { File.read(File.join(directory, 'manifests/site.pp')) }
       let(:facts) { runnerd_host_facts(runnerd_fact, environment: environment) }
 
       it { is_expected.to compile.with_all_deps }
