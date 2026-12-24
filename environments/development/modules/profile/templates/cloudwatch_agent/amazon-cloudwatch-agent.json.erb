@@ -6,6 +6,8 @@
   Service-specific customization is done via parameters:
     - extra_logs: additional log files to collect
     - extra_procstat: additional process patterns to monitor
+    - common_procstat: process patterns every service monitors
+    - aggregation_dimensions: dimensions to aggregate every metric on
 
   Metrics are common to all services (CPU, memory, disk, etc.).
   The only service-specific metrics are procstat patterns.
@@ -21,6 +23,10 @@
     @environment - Puppet built-in variable
     @all_logs - merged array of common + extra logs
     @all_procstat - merged array of common + extra procstat patterns
+    @aggregation_dimensions - array of arrays of dimension names
+
+  @all_procstat and @aggregation_dimensions write their section only when
+  they aren't empty.
 -%>
 {
   "agent": {
@@ -47,7 +53,11 @@
   },
   "metrics": {
     "namespace": "<%= @cloudwatch_namespace %>",
+<% unless @aggregation_dimensions.empty? -%>
+    "aggregation_dimensions": <%= scope.call_function('stdlib::to_json', [@aggregation_dimensions]) %>,
+<% end -%>
     "metrics_collected": {
+<% unless @all_procstat.empty? -%>
       "procstat": [
 <% @all_procstat.each_with_index do |pattern, index| -%>
         {
@@ -62,6 +72,7 @@
         }<%= index < @all_procstat.length - 1 ? ',' : '' %>
 <% end -%>
       ],
+<% end -%>
       "cpu": {
         "measurement": [
           {

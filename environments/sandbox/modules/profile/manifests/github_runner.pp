@@ -32,6 +32,10 @@ class profile::github_runner (
     package_directory_group  => $group,
   }
 
+  # CloudWatch agent for logging and metrics. Nothing without a log group in the
+  # fact github_runner.
+  include 'profile::github_runner::cloudwatch_agent'
+
   # SEC-46: terraform-aws-actions-runner versions that deliver the registration
   # token over SSM set the fact registration_token_delivery to "ssm". Older ones
   # set only registration_token_secret_prefix: the token is in the secret
