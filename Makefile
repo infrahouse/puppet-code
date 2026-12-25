@@ -85,6 +85,10 @@ test-spec:  ## Run the modules' rspec-puppet tests
 test-drain:  ## Run the tests of the runnerd host's drain
 	python3 -m pytest tests/runnerd_drain
 
+.PHONY: test-host
+test-host:  ## Run the tests of the runnerd host's Puppet profile on hosts in containers
+	python3 -m pytest tests/runnerd_host
+
 .PHONY: install-infrahouse-repo
 install-infrahouse-repo:
 	# Install dependencies

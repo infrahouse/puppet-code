@@ -1,0 +1,14 @@
+#!/bin/bash
+# Stand-in for infrahouse-toolkit's ih-github: runner-slot-image alone.
+set -euo pipefail
+. /world/bin/lib.sh
+action "ih-github $*"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --config) config=$2 ;;
+    --output) output=$2 ;;
+  esac
+  shift
+done
+echo "image of $(sha256sum < "$config")" > "$output"
+echo "the slot image is at $output"
