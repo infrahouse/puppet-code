@@ -1,9 +1,17 @@
 # @summary: A runnerd host: GitHub Actions runners, a VM per job.
 #
-# terraform-aws-actions-runner's runnerd mode launches the host from an image that has everything runnerd needs but its
-# config: Multipass, runnerd in /root/runnerd, the slots built and snapshotted, the slots' firewall rules and both
-# units. This class writes the config from the host's `runnerd` fact, then enables and starts runnerd. The image leaves
-# runnerd disabled: started on the image's build config, it would keep that config, because nothing restarts it.
+# terraform-aws-actions-runner's runnerd mode launches the host from an ordinary Ubuntu image, and passes what differs
+# per pool in the host's `runnerd` fact. This class installs what runnerd needs and makes the host's slots, the VMs that
+# the jobs run in, then writes runnerd's config from the fact, and enables and starts runnerd.
+#
+# THE SLOTS. slots-state.sh looks at the host while the catalog is compiled, and says one of three things:
+#
+#   - missing: the host has to make its slots. profile::runnerd_host::slots does, and only then is it in the catalog. It
+#     has everything that runnerd's README does by hand, from Multipass to the slots.
+#   - made: it has made them. Nothing of that class is in the catalog any more, so nothing it made changes again.
+#   - shipped: the host booted an image that has it all: Multipass, runnerd in /root/runnerd, the slots, their firewall
+#     rules and both units, with runnerd disabled. Puppet manages none of it, and needs none of the fact's keys for the
+#     slot image.
 #
 # NEVER A RESTART. runnerd holds the sessions of the running jobs, and it needs the rules' unit and multipassd: a
 # restart of any of the three drains runnerd first, for as long as its longest job. So no resource may notify or
@@ -11,15 +19,17 @@
 # class that contains them. A changed config waits for runnerd's next start, which is a new host. needrestart is told
 # the same, below.
 #
-# The unit files, Multipass and /root/runnerd are the image's: Puppet manages none of them.
-#
 # A TERMINATING HOST STAYS DRAINED: see profile::runnerd_host::drain, which has to be in place before runnerd starts.
 #
 # @param slot_host
-#   The name the image's slots are built under: `<slot_host>-1` to `<slot_host>-<slots>`. runnerd finds no slot to
-#   restore under any other name.
+#   The slots' name: `<slot_host>-1` to `<slot_host>-<slots>`. An image that ships its slots has built them under this
+#   name, and runnerd finds no slot to restore under any other.
+# @param runnerd_commit
+#   The commit of runnerd that a host installs. A new one reaches new hosts only: a host that has its slots keeps the
+#   runnerd it has.
 class profile::runnerd_host (
-  String[1] $slot_host = 'runnerd',
+  String[1]                   $slot_host      = 'runnerd',
+  Pattern[/\A[0-9a-f]{40}\z/] $runnerd_commit = '57a05bfbfdfde142319d59779e9e8a861e66c764',
 ) {
 
   # The fact's keys and types, as terraform-aws-actions-runner's docs/runnerd.md tables them ("The host's Puppet role
@@ -36,6 +46,16 @@ class profile::runnerd_host (
     'termination_hook_name'  => String[1],
     'asg_name'               => String[1],
     'aws_region'             => String[1],
+  }
+
+  # The keys that only a host that makes its slots needs. An image that ships its slots comes with a fact that may not
+  # have them. runnerd checks what is in the lists.
+  $slot_image_fact_types = {
+    'slot_disk_gb'      => Integer[1],
+    'slot_image_bucket' => String[1],
+    'packages'          => Array[String[1]],
+    'apt_repositories'  => Array[Hash[String[1], Data]],
+    'prepull_images'    => Array[String[1]],
   }
 
   $runnerd = $facts['runnerd'] ? {
@@ -59,6 +79,38 @@ class profile::runnerd_host (
     fail("The fact 'ec2_metadata' has no instance-id")
   }
 
+  # Multipass reads an image only from the snap's own directories.
+  $image_file = '/var/snap/multipass/common/slot-cache/slot.qcow2'
+  $slots_state_command = [
+    '/bin/bash',
+    find_file('profile/runnerd_host/slots-state.sh'),
+    $slot_host,
+    String($runnerd['slots']),
+    $image_file,
+  ]
+  $slots_state = generate(*$slots_state_command)
+
+  # A host whose slots are missing or made has its slots from the slot image, and one with shipped slots hasn't.
+  $slots_from_image = $slots_state ? {
+    /\A(missing|made)\z/ => true,
+    'shipped'            => false,
+    default              => fail("slots-state.sh must say missing, made or shipped, got '${slots_state}'"),
+  }
+
+  if $slots_from_image {
+    $missing_keys = $slot_image_fact_types.keys.filter |$key| { $runnerd[$key] =~ Undef }
+    unless empty($missing_keys) {
+      fail("This host makes its own slots, and its fact 'runnerd' has no ${join($missing_keys, ', no ')}")
+    }
+    $wrong_types = $slot_image_fact_types.filter |$key, $type| { $runnerd[$key] !~ $type }
+    $slot_image_fact_errors = $wrong_types.map |$key, $type| {
+      "runnerd.${key} must be ${type}, got ${type($runnerd[$key])}"
+    }
+    unless empty($slot_image_fact_errors) {
+      fail("The fact 'runnerd' is wrong: ${join($slot_image_fact_errors, '; ')}")
+    }
+  }
+
   class { 'profile::runnerd_host::release_source':
     stage => init,
   }
@@ -70,18 +122,19 @@ class profile::runnerd_host (
     instance_id           => $instance_id,
   }
 
-  # `run` reads neither the slots' contents (apt_repositories, packages, prepull_images) nor their disk: the image's
-  # build owns them. The config holds no secret: token_command gets a new token each time, and nothing stores it.
+  $clone = '/root/runnerd'
+
+  # The config holds no secret: token_command gets a new token each time, and nothing stores it.
   $config = {
     'org'           => $runnerd['github_org_name'],
     'host'          => $slot_host,
-    # Every host boots one image, whose slots have the same names. The prefix is what tells the hosts' runners apart.
+    # The slots have the same names on every host. The prefix is what tells the hosts' runners apart.
     'runner_prefix' => $instance_id,
     'multipass'     => '/snap/bin/multipass',
     'slots'         => $runnerd['slots'],
     'cpus'          => $runnerd['slot_vcpus'],
     'memory'        => "${runnerd['slot_memory_gb']}G",
-    'cloud_init'    => '/root/runnerd/base.yaml',
+    'cloud_init'    => "${clone}/base.yaml",
     'labels'        => $runnerd['labels'],
     'token_command' => [
       '/usr/local/bin/ih-github',
@@ -96,6 +149,44 @@ class profile::runnerd_host (
     'reset'         => 'snapshot',
   }
 
+  # The slots' contents (apt_repositories, packages, prepull_images) aren't here: the slot image has them.
+  $slots_config = $slots_from_image ? {
+    true  => {
+      'image'      => "file://${image_file}",
+      'cloud_init' => "${clone}/slot.yaml",
+      'disk'       => "${runnerd['slot_disk_gb']}G",
+    },
+    false => {},
+  }
+
+  if $slots_state == 'missing' {
+    # Everything that decides the image's ID is the same on every host with this fact and this commit of runnerd:
+    # base.yaml, the disk and the contents, in the fact's order. The image's own slot has the pool's disk, because a
+    # smaller one could be too small for the pool's images.
+    #
+    # decided: cpus and memory, which aren't in the ID, are those the build was measured with, 4 vCPUs and 8 GB, or
+    # what the host has if that is less: its vCPUs, and the memory of its slots, none of which exists yet.
+    $image_config = $config - ['runner_prefix', 'reset'] + {
+      'slots'            => 1,
+      'cpus'             => min(4, $facts['processors']['count']),
+      'memory'           => "${min(8, $runnerd['slots'] * $runnerd['slot_memory_gb'])}G",
+      'disk'             => "${runnerd['slot_disk_gb']}G",
+      'apt_repositories' => $runnerd['apt_repositories'],
+      'packages'         => $runnerd['packages'],
+      'prepull_images'   => $runnerd['prepull_images'],
+    }
+
+    class { 'profile::runnerd_host::slots':
+      runnerd_commit      => $runnerd_commit,
+      clone               => $clone,
+      image_config        => $image_config,
+      image_file          => $image_file,
+      image_bucket        => $runnerd['slot_image_bucket'],
+      aws_region          => $runnerd['aws_region'],
+      slots_state_command => join($slots_state_command.map |$word| { stdlib::shell_escape($word) }, ' '),
+    }
+  }
+
   file { '/etc/runnerd':
     ensure => directory,
     owner  => 'root',
@@ -108,7 +199,7 @@ class profile::runnerd_host (
     owner   => 'root',
     group   => 'root',
     mode    => '0644',
-    content => stdlib::to_json_pretty($config),
+    content => stdlib::to_json_pretty($config + $slots_config),
   }
 
   # needrestart is declared via ensure_packages because profile::github_runner::service and profile::elastic::service
