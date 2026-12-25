@@ -205,9 +205,9 @@ describe 'profile::runnerd_host' do
       '/etc/systemd/system/runnerd.service' => '0644',
     }.each do |path, mode|
       it "installs #{path} from the clone" do
-        is_expected.to contain_file(path).with(
-          ensure: 'file', owner: 'root', group: 'root', mode: mode, source: "/root/runnerd/linux/#{File.basename(path)}",
-        )
+        source = "/root/runnerd/linux/#{File.basename(path)}"
+        is_expected.to contain_file(path)
+          .with(ensure: 'file', owner: 'root', group: 'root', mode: mode, source: source)
       end
     end
   end
@@ -242,22 +242,53 @@ describe 'profile::runnerd_host' do
       )
     end
 
-    # What runnerd's slot-image-id covers, of the config.
+    # What runnerd's slot-image-id covers, of the config. Each context has a catalog of its own.
     describe 'what decides the image\'s ID' do
       let(:of_the_id) do
         written.slice('image', 'disk', 'cloud_init', 'packages', 'apt_repositories', 'prepull_images')
       end
-
-      it 'is the same on a host of another type, with other runners' do
-        expected = {
-          'disk' => '30G', 'cloud_init' => '/root/runnerd/base.yaml', 'packages' => ['zsh', 'golang'],
-          'apt_repositories' => runnerd_fact['apt_repositories'], 'prepull_images' => ['postgres:18', 'alpine:3']
+      let(:of_the_pool) do
+        {
+          'disk' => '30G',
+          'cloud_init' => '/root/runnerd/base.yaml',
+          'packages' => ['zsh', 'golang'],
+          'apt_repositories' => runnerd_fact['apt_repositories'],
+          'prepull_images' => ['postgres:18', 'alpine:3'],
         }
-        expect(of_the_id).to eq(expected)
+      end
 
-        other = runnerd_fact.merge('slots' => 12, 'slot_vcpus' => 8, 'slot_memory_gb' => 32, 'labels' => ['x'])
-        facts.merge!('processors' => { 'count' => 96 }, 'runnerd' => other)
-        expect(of_the_id).to eq(expected)
+      it { expect(of_the_id).to eq(of_the_pool) }
+
+      context 'on a host of another type' do
+        let(:facts) { super().merge('processors' => { 'count' => 96 }) }
+
+        it { expect(of_the_id).to eq(of_the_pool) }
+      end
+
+      { 'slots' => 12, 'slot_vcpus' => 8, 'slot_memory_gb' => 32, 'labels' => ['x'] }.each do |key, value|
+        context "with another #{key}" do
+          let(:runnerd) { runnerd_fact.merge(key => value) }
+
+          it { expect(of_the_id).to eq(of_the_pool) }
+        end
+      end
+
+      context 'with another disk' do
+        let(:runnerd) { runnerd_fact.merge('slot_disk_gb' => 77) }
+
+        it { expect(of_the_id).to eq(of_the_pool.merge('disk' => '77G')) }
+      end
+
+      {
+        'packages' => ['golang', 'zsh'],
+        'prepull_images' => ['alpine:3', 'postgres:18'],
+        'apt_repositories' => [],
+      }.each do |key, value|
+        context "with other #{key}, or in another order" do
+          let(:runnerd) { runnerd_fact.merge(key => value) }
+
+          it { expect(of_the_id).to eq(of_the_pool.merge(key => value)) }
+        end
       end
     end
 
