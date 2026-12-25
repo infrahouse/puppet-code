@@ -423,6 +423,19 @@ class TestNewHost:
         )
         assert new.host.ask(f"bash {script} 9 bash -c 'echo no; exit 3'").returncode == 3
 
+    def test_a_steps_output_is_what_a_terminal_ends_up_showing(self, new):
+        """Without Multipass's spinner and percentages, which would bury the reason of a failure in one long line.
+
+        The bytes are Multipass 1.17's, as it prints them into a pipe.
+        """
+        script = "/world/modules/profile/files/runnerd_host/run-step.sh"
+        erase = r"\033[2K\033[0A\033[0E"
+        spinner = r" \b/\b-\b\\\b|\b "
+        printed = rf"{erase}Creating a-1 in zone1 {spinner}{erase}\rRetrieving image: 0%%\rRetrieving image: 99%%"
+        new.host.write("/tmp/multipass", f"printf '{printed}{erase}launch failed: no\\nat all\\r\\n'; locale charmap\n")
+        done = new.host.ask(f"bash {script} 9 bash /tmp/multipass")
+        assert done.stdout.splitlines() == ["launch failed: no", "at all", "UTF-8"]
+
 
 class TestFailures:
     """A host on which every step fails once."""

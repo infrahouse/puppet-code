@@ -15,7 +15,7 @@ wait_seconds=$1
 readonly SETTLED_SECONDS=20
 readonly POLL_SECONDS=3
 
-export HOME=/root LC_ALL=C
+export HOME=/root LC_ALL=C.UTF-8
 
 # Succeeds, or leaves in $why what is missing.
 settled_and_answers() {

@@ -27,7 +27,7 @@ readonly ANSWER_SECONDS=120
 readonly POLL_SECONDS=5
 
 # Puppet takes HOME from what it runs, and the Multipass snap's client keeps files of its own there.
-export HOME=/root LC_ALL=C
+export HOME=/root LC_ALL=C.UTF-8
 
 fail() {
   printf '%s\n' "can't tell whether this host has its slots: $*" | /usr/bin/tr -c '\n\t -~' '?' >&2
