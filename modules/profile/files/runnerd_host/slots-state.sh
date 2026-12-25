@@ -14,9 +14,14 @@
 # On a host where runnerd has started, it is one of the last two, whatever became of the slots: they are runnerd's from
 # then on, and nothing makes them again. Puppet enables runnerd's unit when it first starts it, and never before.
 #
-# may-start: whether Puppet may start runnerd now. It exits 0 if every slot is there with its snapshot, or if there is
-# nothing for Puppet to start: runnerd is up or draining, or the marker says that the host is terminating, and then
-# systemd skips every start (see profile::runnerd_host::drain). Otherwise it says which slots the host lacks.
+# may-start: whether Puppet may go on to runnerd's service, which it starts unless the unit is active. It exits 0 if:
+#
+#   - the marker says that the host is terminating: systemd then skips every start, see profile::runnerd_host::drain;
+#   - runnerd is up: there is nothing to start;
+#   - every slot is there with its snapshot.
+#
+# Otherwise it says which slots the host lacks, or that runnerd is stopping. A start that comes during a stop waits in
+# systemd until the stop has ended, which takes as long as runnerd's longest job, and nobody looks at the slots then.
 #
 # Puppet runs this from the module: `origin` while it compiles the catalog, when a new host has nothing of its own yet,
 # and again as the guard of the slots' build; `may-start` right before runnerd's start. It changes nothing. When it
@@ -78,8 +83,10 @@ origin() { # origin <the slot image's file>
 may_start() { # may_start <the marker of a terminating host>
   [[ ! -e "$1" ]] || return 0
   look_at_runnerd
-  # Every other state is one of a runnerd that is up, stops, or is started again by systemd itself.
-  [[ "$unit" == *ActiveState=inactive* || "$unit" == *ActiveState=failed* ]] || return 0
+  case "$unit" in
+    *ActiveState=active*) return 0 ;;
+    *ActiveState=deactivating*) fail "runnerd must not start: it is stopping. A run after that looks for its slots" ;;
+  esac
   look_for_slots
   ((${#lacking[@]} == 0)) || fail "runnerd must not start: this host lacks ${lacking[*]}, or its snapshot 'clean'"
 }

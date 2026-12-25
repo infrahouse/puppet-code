@@ -15,8 +15,9 @@
 #
 # NO START WITHOUT THE SLOTS. Whichever it is, the last step before runnerd's start looks at the host again. Unless
 # every slot is there with its snapshot, it fails, and Puppet doesn't start runnerd: neither on a new host nor on one
-# whose runnerd was stopped. It makes no slot: a host that lost one after runnerd had started is one to replace. It
-# leaves alone a runnerd that is up or draining, and a host that is terminating.
+# whose runnerd was stopped or has crashed. It makes no slot: a host that lost one after runnerd had started is one to
+# replace. While runnerd stops, it fails too: Puppet's start would wait for the end of the stop, unchecked. It leaves
+# alone a runnerd that is up, and a host that is terminating.
 #
 # NEVER A RESTART. runnerd holds the sessions of the running jobs, and it needs the rules' unit and multipassd: a
 # restart of any of the three drains runnerd first, for as long as its longest job. So no resource may notify or
