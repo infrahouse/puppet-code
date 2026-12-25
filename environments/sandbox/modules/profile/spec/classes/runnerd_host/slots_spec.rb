@@ -55,6 +55,7 @@ describe 'profile::runnerd_host' do
     'Exec[runnerd-host-image]',
     'File[/etc/runnerd/runnerd.json]',
     'Exec[runnerd-host-slots]',
+    'Exec[runnerd-host-slots-confirmed]',
     'Service[runnerd.service]',
   ].map { |refs| [refs].flatten }
 
@@ -164,7 +165,7 @@ describe 'profile::runnerd_host' do
         '2100 /usr/bin/python3 /root/runnerd/runnerd.py build --force --config /etc/runnerd/runnerd.json',
       )
       script = %r{\A/bin/bash \S+/profile/files/runnerd_host/slots-state\.sh}
-      expect(step[:onlyif]).to match(%r{#{script} runnerd 3 #{image} \| /usr/bin/grep -qx missing\z})
+      expect(step[:onlyif]).to match(%r{#{script} origin runnerd 3 #{image} \| /usr/bin/grep -qx missing\z})
       expect(step[:timeout]).to eq(2160)
     end
 

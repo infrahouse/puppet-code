@@ -219,6 +219,9 @@ class profile::runnerd_host::slots (
   # decided: --force. `build` takes a slot that exists for a built one, also one that a failed build left without its
   # snapshot, and exits 0: runnerd would then start on a slot it can't restore. With --force the slots are always all
   # made anew. runnerd has never started here, so no job runs in them. It ends by itself within 2040 s.
+  #
+  # Only for slots that are known to be missing. When the guard can't tell, nothing is built, and
+  # Exec['runnerd-host-slots-confirmed'] fails with the reason, before runnerd's start.
   exec { 'runnerd-host-slots':
     *       => $step,
     command => "${run_step} 2100 /usr/bin/python3 ${clone}/runnerd.py build --force --config /etc/runnerd/runnerd.json",
@@ -247,5 +250,6 @@ class profile::runnerd_host::slots (
   -> Exec['runnerd-host-image']
   -> File['/etc/runnerd/runnerd.json']
   -> Exec['runnerd-host-slots']
+  -> Exec['runnerd-host-slots-confirmed']
   -> Service['runnerd.service']
 }

@@ -1,8 +1,8 @@
 # @summary: A runnerd host: GitHub Actions runners, a VM per job.
 #
 # terraform-aws-actions-runner's runnerd mode launches the host from an ordinary Ubuntu image, and passes what differs
-# per pool in the host's `runnerd` fact. This class installs what runnerd needs and makes the host's slots, the VMs that
-# the jobs run in, then writes runnerd's config from the fact, and enables and starts runnerd.
+# per pool in the host's `runnerd` fact. This class installs what runnerd needs, writes runnerd's config from the fact,
+# makes the host's slots by that config, the VMs that the jobs run in, and then enables and starts runnerd.
 #
 # THE SLOTS. slots-state.sh looks at the host while the catalog is compiled, and says one of three things:
 #
@@ -12,6 +12,11 @@
 #   - shipped: the host booted an image that has it all: Multipass, runnerd in /root/runnerd, the slots, their firewall
 #     rules and both units, with runnerd disabled. Puppet manages none of it, and needs none of the fact's keys for the
 #     slot image.
+#
+# NO START WITHOUT THE SLOTS. Whichever it is, the last step before runnerd's start looks at the host again. Unless
+# every slot is there with its snapshot, it fails, and Puppet doesn't start runnerd: neither on a new host nor on one
+# whose runnerd was stopped. It makes no slot: a host that lost one after runnerd had started is one to replace. It
+# leaves alone a runnerd that is up or draining, and a host that is terminating.
 #
 # NEVER A RESTART. runnerd holds the sessions of the running jobs, and it needs the rules' unit and multipassd: a
 # restart of any of the three drains runnerd first, for as long as its longest job. So no resource may notify or
@@ -81,9 +86,11 @@ class profile::runnerd_host (
 
   # Multipass reads an image only from the snap's own directories.
   $image_file = '/var/snap/multipass/common/slot-cache/slot.qcow2'
+  $slots_state_script = find_file('profile/runnerd_host/slots-state.sh')
   $slots_state_command = [
     '/bin/bash',
-    find_file('profile/runnerd_host/slots-state.sh'),
+    $slots_state_script,
+    'origin',
     $slot_host,
     String($runnerd['slots']),
     $image_file,
@@ -226,8 +233,29 @@ class profile::runnerd_host (
     enable => true,
   }
 
-  # runnerd's first start reads the host's config, has the command that gets its token, and finds the drain and the
-  # needrestart exemption in place. `require` orders, and never restarts.
+  # The guard and the command ask the same, so that a second run on a host that is well reports no change, and what the
+  # host lacks is in Puppet's log. The script gives Multipass two minutes to answer.
+  $may_start = join(
+    [
+      '/bin/bash',
+      $slots_state_script,
+      'may-start',
+      $slot_host,
+      String($runnerd['slots']),
+      $profile::runnerd_host::drain::marker,
+    ].map |$word| { stdlib::shell_escape($word) },
+    ' '
+  )
+  exec { 'runnerd-host-slots-confirmed':
+    command   => "/bin/bash ${find_file('profile/runnerd_host/run-step.sh')} 240 ${may_start}",
+    unless    => $may_start,
+    logoutput => true,
+    timeout   => 300,
+    require   => Service['runnerd-slot-rules.service'],
+  }
+
+  # runnerd's first start reads the host's config, has the command that gets its token, and finds its slots, the drain
+  # and the needrestart exemption in place. `require` orders, and never restarts.
   service { 'runnerd.service':
     ensure  => running,
     enable  => true,
@@ -238,6 +266,7 @@ class profile::runnerd_host (
       Exec['runnerd-host-utc'],
       Class['profile::runnerd_host::drain'],
       Service['runnerd-slot-rules.service'],
+      Exec['runnerd-host-slots-confirmed'],
     ],
   }
 }

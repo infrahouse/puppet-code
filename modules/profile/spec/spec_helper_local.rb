@@ -125,7 +125,7 @@ RSpec.configure do |config|
   config.before do
     allow(Puppet::Util::Execution).to receive(:execute).and_call_original
     script = %r{/profile/files/runnerd_host/slots-state\.sh\z}
-    command = ['/bin/bash', script, anything, anything, anything]
+    command = ['/bin/bash', script, 'origin', anything, anything, anything]
     allow(Puppet::Util::Execution).to receive(:execute).with(command, any_args) do
       Puppet::Util::Execution::ProcessOutput.new(facts.fetch('slots_state_in_the_specs'), 0)
     end

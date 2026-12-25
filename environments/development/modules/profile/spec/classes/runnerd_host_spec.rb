@@ -223,6 +223,32 @@ describe 'profile::runnerd_host' do
     it { is_expected.to compile.and_raise_error(%r{The fact 'ec2_metadata' has no instance-id}) }
   end
 
+  # On every host, whatever slots-state.sh said when the catalog was compiled.
+  describe 'before runnerd starts' do
+    ['missing', 'made', 'shipped'].each do |state|
+      context "with #{state} slots" do
+        let(:slots_state) { state }
+        let(:runnerd) { runnerd_fact.merge('slots' => 7) }
+        let(:params) { { slot_host: 'pool' } }
+
+        it 'the host\'s slots are confirmed' do
+          step = catalogue.resource('exec', 'runnerd-host-slots-confirmed')
+          scripts = %r{/bin/bash \S+/profile/files/runnerd_host}
+          question = %r{#{scripts}/slots-state\.sh may-start pool 7 /var/lib/runnerd-drain/terminating}
+          expect(step[:unless]).to match(%r{\A#{question}\z})
+          expect(step[:command]).to match(%r{\A#{scripts}/run-step\.sh 240 #{question}\z})
+          expect(step.to_hash.slice(:onlyif, :refreshonly, :returns, :notify, :subscribe)).to eq({})
+          expect([step[:logoutput], step[:timeout]]).to eq([true, 300])
+        end
+
+        it 'and without them runnerd isn\'t started' do
+          is_expected.to contain_exec('runnerd-host-slots-confirmed')
+            .that_requires('Service[runnerd-slot-rules.service]').that_comes_before('Service[runnerd.service]')
+        end
+      end
+    end
+  end
+
   describe 'the services' do
     # Every way a refresh can reach a service: its own `subscribe`, a `notify` of it, or either of a class or a stage
     # that contains it.
@@ -250,7 +276,8 @@ describe 'profile::runnerd_host' do
         end
 
         it 'nothing restarts, stops or starts a unit but the services themselves' do
-          commands = catalogue.resources.select { |resource| resource.type == 'Exec' }.map { |exec| exec[:command].to_s }
+          execs = catalogue.resources.select { |resource| resource.type == 'Exec' }
+          commands = execs.map { |exec| exec[:command].to_s }
           systemctl = commands.grep(%r{systemctl|service }).reject { |command| command.end_with?(' daemon-reload') }
           expect(systemctl.grep(%r{multipass|runnerd})).to eq([])
           expect(commands.grep(%r{snap (restart|stop|start|remove|revert|disable)|multipass (stop|delete)})).to eq([])
@@ -278,10 +305,13 @@ describe 'profile::runnerd_host' do
             ['Service', 'Exec', 'Package'].include?(resource.type) &&
               [resource.title, *resource.to_hash.values].join(' ').match?(names)
           end
+          # The first one only looks: see "before runnerd starts".
           expect(about.map(&:ref)).to contain_exactly(
-            'Service[runnerd-slot-rules.service]', 'Service[runnerd.service]'
+            'Exec[runnerd-host-slots-confirmed]', 'Service[runnerd-slot-rules.service]', 'Service[runnerd.service]'
           )
-          expect(catalogue.resources.map(&:ref).grep(%r{runnerd-host-})).to eq(['Exec[runnerd-host-utc]'])
+          expect(catalogue.resources.map(&:ref).grep(%r{runnerd-host-})).to contain_exactly(
+            'Exec[runnerd-host-utc]', 'Exec[runnerd-host-slots-confirmed]'
+          )
         end
 
         it 'installs no package for the slots' do
