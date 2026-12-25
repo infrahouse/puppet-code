@@ -135,13 +135,16 @@ make test-puppet
 
 ### Run the Tests
 
-The `runnerd_host` role has two sets of tests. The package's build runs neither.
+The `runnerd_host` role has three sets of tests. The package's build runs none of them.
 
 ```bash
 # rspec-puppet, in each module that has specs. Needs Ruby 3.2, as in puppet-agent, and Bundler.
 make test-spec
 # The host's drain on the Auto Scaling group's termination, with stand-ins for curl, systemctl and aws. Needs pytest.
 make test-drain
+# Whole hosts, on which Puppet applies the profile: containers of Ubuntu 24.04 with systemd, and stand-ins for snap,
+# multipass, git, nft, runnerd and ih-github. Needs pytest, and Docker that may run privileged containers.
+make test-host
 ```
 
 Without Ruby 3.2 on the machine, run the first one in a container:
