@@ -94,7 +94,13 @@ roles `runnerd_host` and `github_runner` have rspec-puppet tests. The runnerd ho
 ```bash
 make test-spec   # needs Ruby 3.2 and Bundler
 make test-drain  # needs pytest
+make test-host   # needs pytest, and Docker with privileged containers
 ```
+
+`make test-host` converges runnerd hosts: containers of Ubuntu 24.04 with systemd, on which Puppet applies
+`profile::runnerd_host`. systemd, apt and Puppet are real; `snap`, `multipass`, `git`, `nft`, runnerd and `ih-github`
+are stand-ins (`tests/runnerd_host`). A change to a step of `profile::runnerd_host::slots` needs its line there: what
+the step does, and what Puppet's log says when it fails.
 
 No Makefile target may be named `test` or `check`: debhelper would run it in the package's build.
 
@@ -211,4 +217,10 @@ Key technical profiles:
   the contract with terraform-aws-actions-runner
 - `runnerd_host`: runnerd's config from the host's `runnerd` fact, and its services. Never restarts runnerd, its rules'
   unit or multipassd
-- `runnerd_host/*`: the drain on the Auto Scaling group's termination, and the release repository's one source
+- `runnerd_host::slots`: a new host's own slots, before runnerd first starts: Multipass, runnerd at the commit in
+  `profile::runnerd_host::runnerd_commit`, the slots' firewall rules, the pool's slot image, and the VMs made from it.
+  In the catalog only while the host lacks a slot and runnerd has never started, so a new commit reaches new hosts
+  only. What a step prints reaches Puppet through `run-step.sh`, as ASCII: Puppet runs without a locale on a host, and
+  fails a step on any other byte
+- `runnerd_host/*`, the rest: the drain on the Auto Scaling group's termination, and the release repository's one
+  source
