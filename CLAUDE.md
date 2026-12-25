@@ -217,7 +217,8 @@ Key technical profiles:
   group among them. The fact `github_runner` turns it on, with the log group in `cloudwatch_log_group`. Its header is
   the contract with terraform-aws-actions-runner
 - `runnerd_host`: runnerd's config from the host's `runnerd` fact, and its services. Never restarts runnerd, its rules'
-  unit or multipassd, and never starts runnerd before `slots-state.sh` has found every slot with its snapshot
+  unit or multipassd. Only `start-runnerd.sh` starts runnerd, on a host with every slot and its snapshot. The service
+  resource has no `ensure` on purpose: it would start a runnerd that has begun to stop, and nobody would look
 - `runnerd_host::slots`: a new host's own slots, before runnerd first starts: Multipass, runnerd at the commit in
   `profile::runnerd_host::runnerd_commit`, the slots' firewall rules, the pool's slot image, and the VMs made from it.
   In the catalog only while the host lacks a slot and runnerd has never started, so a new commit reaches new hosts

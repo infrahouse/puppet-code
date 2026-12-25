@@ -16,6 +16,8 @@ case "$*" in
     for vm in /world/vms/*; do
       [ ! -e "$vm/clean" ] || echo "${vm##*/},clean,,"
     done
+    # What a test has happen once Multipass has looked, and before Puppet knows.
+    happens after-the-look
     ;;
   *)
     echo "stand-in: multipass $*: unknown" >&2

@@ -13,11 +13,11 @@
 #     rules and both units, with runnerd disabled. Puppet manages none of it, and needs none of the fact's keys for the
 #     slot image.
 #
-# NO START WITHOUT THE SLOTS. Whichever it is, the last step before runnerd's start looks at the host again. Unless
-# every slot is there with its snapshot, it fails, and Puppet doesn't start runnerd: neither on a new host nor on one
-# whose runnerd was stopped or has crashed. It makes no slot: a host that lost one after runnerd had started is one to
-# replace. While runnerd stops, it fails too: Puppet's start would wait for the end of the stop, unchecked. It leaves
-# alone a runnerd that is up, and a host that is terminating.
+# NO START WITHOUT THE SLOTS. Whichever it is, one step looks for the slots again and starts runnerd (start-runnerd.sh),
+# and nothing else that Puppet does starts it. Unless every slot is there with its snapshot, the step fails: on a new
+# host, and on one whose runnerd was stopped or has crashed. It makes no slot: a host that lost one after runnerd had
+# started is one to replace. While runnerd stops, it fails too, because a start would wait for the end of the stop. It
+# leaves alone a runnerd that is up, and a host that is terminating.
 #
 # NEVER A RESTART. runnerd holds the sessions of the running jobs, and it needs the rules' unit and multipassd: a
 # restart of any of the three drains runnerd first, for as long as its longest job. So no resource may notify or
@@ -87,11 +87,9 @@ class profile::runnerd_host (
 
   # Multipass reads an image only from the snap's own directories.
   $image_file = '/var/snap/multipass/common/slot-cache/slot.qcow2'
-  $slots_state_script = find_file('profile/runnerd_host/slots-state.sh')
   $slots_state_command = [
     '/bin/bash',
-    $slots_state_script,
-    'origin',
+    find_file('profile/runnerd_host/slots-state.sh'),
     $slot_host,
     String($runnerd['slots']),
     $image_file,
@@ -234,40 +232,41 @@ class profile::runnerd_host (
     enable => true,
   }
 
-  # The guard and the command ask the same, so that a second run on a host that is well reports no change, and what the
-  # host lacks is in Puppet's log. The script gives Multipass two minutes to answer.
-  $may_start = join(
-    [
-      '/bin/bash',
-      $slots_state_script,
-      'may-start',
-      $slot_host,
-      String($runnerd['slots']),
-      $profile::runnerd_host::drain::marker,
-    ].map |$word| { stdlib::shell_escape($word) },
-    ' '
-  )
-  exec { 'runnerd-host-slots-confirmed':
-    command   => "/bin/bash ${find_file('profile/runnerd_host/run-step.sh')} 240 ${may_start}",
-    unless    => $may_start,
+  # Looks for the slots and starts runnerd, in one step: see start-runnerd.sh, which gives Multipass two minutes to
+  # answer. The first start reads the host's config, has the command that gets its token, and finds the drain and the
+  # needrestart exemption in place. `require` orders, and never restarts.
+  $terminating = $profile::runnerd_host::drain::marker
+  $start_runnerd = [
+    find_file('profile/runnerd_host/run-step.sh'),
+    '240',
+    '/bin/bash',
+    find_file('profile/runnerd_host/start-runnerd.sh'),
+    $slot_host,
+    String($runnerd['slots']),
+    $terminating,
+  ]
+  exec { 'runnerd-host-start':
+    command   => "/bin/bash ${join($start_runnerd.map |$word| { stdlib::shell_escape($word) }, ' ')}",
+    unless    => [
+      '/usr/bin/systemctl is-active --quiet runnerd.service',
+      "/usr/bin/test -e ${terminating}",
+    ],
     logoutput => true,
     timeout   => 300,
-    require   => Service['runnerd-slot-rules.service'],
-  }
-
-  # runnerd's first start reads the host's config, has the command that gets its token, and finds its slots, the drain
-  # and the needrestart exemption in place. `require` orders, and never restarts.
-  service { 'runnerd.service':
-    ensure  => running,
-    enable  => true,
-    require => [
+    require   => [
       Package['infrahouse-toolkit'],
       File['/etc/runnerd/runnerd.json'],
       File['/etc/needrestart/conf.d/90-runnerd-host.conf'],
       Exec['runnerd-host-utc'],
       Class['profile::runnerd_host::drain'],
       Service['runnerd-slot-rules.service'],
-      Exec['runnerd-host-slots-confirmed'],
     ],
+  }
+
+  # No `ensure => running`: Puppet would start a runnerd that has begun to stop since the step above saw it up, and
+  # nobody would look for its slots. Enabled only once it has started: slots-state.sh goes by that.
+  service { 'runnerd.service':
+    enable  => true,
+    require => Exec['runnerd-host-start'],
   }
 }

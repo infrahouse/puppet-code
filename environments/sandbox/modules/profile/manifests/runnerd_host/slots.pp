@@ -221,7 +221,7 @@ class profile::runnerd_host::slots (
   # made anew. runnerd has never started here, so no job runs in them. It ends by itself within 2040 s.
   #
   # Only for slots that are known to be missing. When the guard can't tell, nothing is built, and
-  # Exec['runnerd-host-slots-confirmed'] fails with the reason, before runnerd's start.
+  # Exec['runnerd-host-start'] fails with the reason, and doesn't start runnerd.
   exec { 'runnerd-host-slots':
     *       => $step,
     command => "${run_step} 2100 /usr/bin/python3 ${clone}/runnerd.py build --force --config /etc/runnerd/runnerd.json",
@@ -250,6 +250,5 @@ class profile::runnerd_host::slots (
   -> Exec['runnerd-host-image']
   -> File['/etc/runnerd/runnerd.json']
   -> Exec['runnerd-host-slots']
-  -> Exec['runnerd-host-slots-confirmed']
-  -> Service['runnerd.service']
+  -> Exec['runnerd-host-start']
 }

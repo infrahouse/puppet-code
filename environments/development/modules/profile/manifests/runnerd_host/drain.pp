@@ -11,9 +11,9 @@
 # whenever: a Puppet run already under way or a later one, Restart=, a boot. While the marker is there the start is
 # skipped, and `systemctl start` still exits 0, so the Puppet run doesn't fail. What doesn't hold:
 #
-#   - `ensure => running` alone. Puppet takes `deactivating`, runnerd draining, for stopped and runs `systemctl start`.
-#     Without the marker, systemd keeps that start until the drain ends, and then starts runnerd again.
-#   - A mask. Puppet's provider unmasks a unit each time it enables or starts it.
+#   - Puppet's start step alone (start-runnerd.sh). It starts no runnerd that is draining, but the next run would start
+#     the one that has drained. It goes by the marker too, so that a drained runnerd is no error.
+#   - A mask. Puppet takes it off each time it enables or starts the unit.
 #   - A fact or a file that the catalog reads: a run under way compiled its catalog before the host was terminating.
 #
 # The marker is under /var/lib and not /run, so that it outlives a reboot: a terminating host never comes back.

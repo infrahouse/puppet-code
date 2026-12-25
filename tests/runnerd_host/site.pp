@@ -12,3 +12,11 @@ class { 'profile::packages': packages => {} }
 package { 'infrahouse-toolkit': ensure => installed }
 
 include 'profile::runnerd_host'
+
+# What a test has happen after Puppet has looked whether runnerd needs a start, and before its next resource.
+exec { 'after-the-start':
+  command => '/bin/bash -c ". /world/bin/lib.sh; happens after-the-start"',
+  onlyif  => '/usr/bin/test -e /world/after-the-start',
+  require => Exec['runnerd-host-start'],
+  before  => Service['runnerd.service'],
+}

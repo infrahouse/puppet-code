@@ -224,26 +224,29 @@ describe 'profile::runnerd_host' do
   end
 
   # On every host, whatever slots-state.sh said when the catalog was compiled.
-  describe 'before runnerd starts' do
+  describe 'runnerd\'s start' do
     ['missing', 'made', 'shipped'].each do |state|
       context "with #{state} slots" do
         let(:slots_state) { state }
         let(:runnerd) { runnerd_fact.merge('slots' => 7) }
         let(:params) { { slot_host: 'pool' } }
 
-        it 'the host\'s slots are confirmed' do
-          step = catalogue.resource('exec', 'runnerd-host-slots-confirmed')
-          scripts = %r{/bin/bash \S+/profile/files/runnerd_host}
-          question = %r{#{scripts}/slots-state\.sh may-start pool 7 /var/lib/runnerd-drain/terminating}
-          expect(step[:unless]).to match(%r{\A#{question}\z})
-          expect(step[:command]).to match(%r{\A#{scripts}/run-step\.sh 240 #{question}\z})
-          expect(step.to_hash.slice(:onlyif, :refreshonly, :returns, :notify, :subscribe)).to eq({})
-          expect([step[:logoutput], step[:timeout]]).to eq([true, 300])
+        it 'is a step that looks for the host\'s slots, unless runnerd is up or the host is terminating' do
+          marker = '/var/lib/runnerd-drain/terminating'
+          is_expected.to contain_exec('runnerd-host-start').with(
+            command: %r{\A/bin/bash \S+/run-step\.sh 240 /bin/bash \S+/start-runnerd\.sh pool 7 #{marker}\z},
+            unless: ['/usr/bin/systemctl is-active --quiet runnerd.service', "/usr/bin/test -e #{marker}"],
+            onlyif: nil,
+            refreshonly: nil,
+            logoutput: true,
+            timeout: 300,
+          )
         end
 
-        it 'and without them runnerd isn\'t started' do
-          is_expected.to contain_exec('runnerd-host-slots-confirmed')
-            .that_requires('Service[runnerd-slot-rules.service]').that_comes_before('Service[runnerd.service]')
+        # Puppet would start a runnerd that has begun to stop since the step saw it up.
+        it 'is nothing that the service does: it is enabled, after the step' do
+          is_expected.to contain_service('runnerd.service')
+            .with(enable: true, ensure: nil, start: nil).that_requires('Exec[runnerd-host-start]')
         end
       end
     end
@@ -265,11 +268,11 @@ describe 'profile::runnerd_host' do
       context "with #{state} slots" do
         let(:slots_state) { state }
 
-        ['runnerd-slot-rules.service', 'runnerd.service'].each do |unit|
-          it "#{unit} is enabled and running" do
-            is_expected.to contain_service(unit).with(ensure: 'running', enable: true)
-          end
+        it 'runnerd-slot-rules.service is enabled and running' do
+          is_expected.to contain_service('runnerd-slot-rules.service').with(ensure: 'running', enable: true)
+        end
 
+        ['runnerd-slot-rules.service', 'runnerd.service'].each do |unit|
           it "#{unit} is refreshed by nothing" do
             expect(refreshes_of(catalogue.resource('service', unit))).to eq([])
           end
@@ -280,6 +283,7 @@ describe 'profile::runnerd_host' do
           commands = execs.map { |exec| exec[:command].to_s }
           systemctl = commands.grep(%r{systemctl|service }).reject { |command| command.end_with?(' daemon-reload') }
           expect(systemctl.grep(%r{multipass|runnerd})).to eq([])
+          expect(commands.grep(%r{start-runnerd}).length).to eq(1)
           expect(commands.grep(%r{snap (restart|stop|start|remove|revert|disable)|multipass (stop|delete)})).to eq([])
         end
       end
@@ -305,12 +309,11 @@ describe 'profile::runnerd_host' do
             ['Service', 'Exec', 'Package'].include?(resource.type) &&
               [resource.title, *resource.to_hash.values].join(' ').match?(names)
           end
-          # The first one only looks: see "before runnerd starts".
           expect(about.map(&:ref)).to contain_exactly(
-            'Exec[runnerd-host-slots-confirmed]', 'Service[runnerd-slot-rules.service]', 'Service[runnerd.service]'
+            'Exec[runnerd-host-start]', 'Service[runnerd-slot-rules.service]', 'Service[runnerd.service]'
           )
           expect(catalogue.resources.map(&:ref).grep(%r{runnerd-host-})).to contain_exactly(
-            'Exec[runnerd-host-utc]', 'Exec[runnerd-host-slots-confirmed]'
+            'Exec[runnerd-host-utc]', 'Exec[runnerd-host-start]'
           )
         end
 
@@ -342,7 +345,7 @@ describe 'profile::runnerd_host' do
         'Service[runnerd-drain.service]',
         'File[/etc/needrestart/conf.d/90-runnerd-host.conf]',
         'Exec[runnerd-host-utc]',
-      ].each { |before| is_expected.to contain_service('runnerd.service').that_requires(before) }
+      ].each { |before| is_expected.to contain_exec('runnerd-host-start').that_requires(before) }
     end
   end
 

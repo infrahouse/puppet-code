@@ -32,8 +32,13 @@ MULTIPASSD = "snap.multipass.multipassd.service"
 UNITS = ["runnerd.service", "runnerd-slot-rules.service", MULTIPASSD]
 # The host's file that says that its Auto Scaling group is ending it: see profile::runnerd_host::drain.
 TERMINATING = "/var/lib/runnerd-drain/terminating"
-# The step that looks at the slots right before runnerd starts.
-CONFIRMED = "Exec[runnerd-host-slots-confirmed]"
+# A slot goes, and comes back. runnerd begins to stop, and takes until the test lets it end.
+TAKE_A_SLOT = "mv /world/vms/runnerd-3 /world/away"
+BRING_IT_BACK = "[ ! -e /world/away ] || mv /world/away /world/vms/runnerd-3"
+BEGIN_A_STOP = "touch /world/draining; systemctl stop --no-block runnerd.service; sleep 1"
+LACKS_A_SLOT = "runnerd isn't started: this host lacks runnerd-3, or its snapshot 'clean'"
+# The step that looks for the slots and starts runnerd.
+START = "Exec[runnerd-host-start]"
 
 # The `runnerd` fact of a module that doesn't pass the slot image's keys yet, and those keys.
 OLDER_FACT = {
@@ -207,6 +212,17 @@ class Host:
         """
         return self._docker.run("exec", self._container, "bash", "-c", script)
 
+    def end_the_stop(self) -> List[str]:
+        """
+        Lets a stop that BEGIN_A_STOP began come to its end.
+
+        :return: systemd's jobs for runnerd while the stop lasted, then runnerd's state after it. Had a start been
+            queued, it would be among the jobs, and runnerd would be up again.
+        """
+        jobs = self.sh("systemctl list-jobs --no-legend runnerd.service | awk '{print $3}'").split()
+        ended = "rm /world/draining; sleep 2; systemctl show --property=ActiveState --value runnerd.service"
+        return [*jobs, self.sh(ended).strip()]
+
     def fail(self, calls: str) -> None:
         """
         :param calls: What the stand-ins fail from now on: an extended regular expression, or nothing for no call.
@@ -275,7 +291,7 @@ class Host:
 
     def shorten_the_wait_for_an_answer(self) -> None:
         """Puppet gives Multipass two minutes to list the slots. Here two seconds, for a host where it never does."""
-        script = "/world/modules/profile/files/runnerd_host/slots-state.sh"
+        script = "/world/modules/profile/files/runnerd_host/slots.sh"
         self.sh(f"grep -q ANSWER_SECONDS=120 {script} && sed -i s/ANSWER_SECONDS=120/ANSWER_SECONDS=2/ {script}")
 
     def write(self, path: str, text: str) -> None:
@@ -371,6 +387,7 @@ class Scenarios:
             self.interrupted,
             self.new,
             self.older_fact,
+            self.overtaken,
             self.shipped,
             self.silent,
             self.stopped,
@@ -414,33 +431,28 @@ class Scenarios:
         it again after a crash, while it stops, and once it has stopped. Then with the slot back. At last the slot goes
         again, and the Auto Scaling group ends the host: Puppet runs while runnerd drains, and after that.
 
-        :return: The host. Its runs by name are in the notes, with runnerd's state and systemd's jobs around them.
+        :return: The host. Its runs by name are in the notes, with systemd's jobs and runnerd's state after them.
         """
         host = Host(self._docker, FACT)
         host.ship_slots()
-        away, back = "mv /world/vms/runnerd-3 /world/away", "mv /world/away /world/vms/runnerd-3"
-        begin_a_stop = "touch /world/draining; systemctl stop --no-block runnerd.service; sleep 1"
-        # systemd would have started runnerd by the end of the wait, had a start been queued.
-        end_the_stop = "rm /world/draining; sleep 2; systemctl show --property=ActiveState --value runnerd.service"
         notes: Dict[str, object] = {"first": host.puppet()}
 
-        host.sh(away)
+        host.sh(TAKE_A_SLOT)
         # systemd starts it again after 30 s.
         host.sh("systemctl kill --signal=KILL runnerd.service; sleep 1")
         notes["crashed"] = host.puppet()
         host.sh("systemctl start runnerd.service; sleep 1")
-        host.sh(begin_a_stop)
+        host.sh(BEGIN_A_STOP)
         notes["stopping"] = host.puppet()
-        notes["jobs during the stop"] = host.sh("systemctl list-jobs --no-legend runnerd.service")
-        notes["state after the stop"] = host.sh(end_the_stop).strip()
+        notes["after the stop"] = host.end_the_stop()
         notes["stopped"] = host.puppet()
-        host.sh(back)
+        host.sh(BRING_IT_BACK)
         notes["whole again"] = host.puppet()
 
-        host.sh(f"{away}; touch {TERMINATING}")
-        host.sh(begin_a_stop)
+        host.sh(f"{TAKE_A_SLOT}; touch {TERMINATING}")
+        host.sh(BEGIN_A_STOP)
         notes["draining"] = host.puppet()
-        notes["state after the drain"] = host.sh(end_the_stop).strip()
+        notes["after the drain"] = host.end_the_stop()
         notes["drained"] = host.puppet()
         return Converged(host, [run for run in notes.values() if isinstance(run, Run)], notes)
 
@@ -470,6 +482,38 @@ class Scenarios:
         host.set_fact({key: value for key, value in FACT.items() if key != "slot_image_bucket"})
         runs.append(host.puppet())
         return Converged(host, runs, {})
+
+    def overtaken(self) -> Converged:
+        """
+        A host with the slots of its image, on which a stop of runnerd begins while Puppet is at its start:
+
+        - "seen up": right after Puppet has seen that runnerd is up. A slot has gone before;
+        - "seen whole": right after Puppet has seen every slot of a runnerd that is down. Somebody else starts it, stops
+          it, and a slot goes;
+        - "seen whole, terminating": the same, by the Auto Scaling group, which ends the host.
+
+        :return: The host. Its runs by name are in the notes, with systemd's jobs and runnerd's state after them.
+        """
+        host = Host(self._docker, FACT)
+        host.ship_slots()
+        notes: Dict[str, object] = {"first": host.puppet()}
+        host.sh(TAKE_A_SLOT)
+        host.write("/world/after-the-start", BEGIN_A_STOP)
+        notes["seen up"] = host.puppet()
+        notes["after seen up"] = host.end_the_stop()
+
+        host.sh(BRING_IT_BACK)
+        start = "systemctl start runnerd.service; sleep 1"
+        host.write("/world/after-the-look", f"{start}; {BEGIN_A_STOP}; {TAKE_A_SLOT}")
+        notes["seen whole"] = host.puppet()
+        notes["after seen whole"] = host.end_the_stop()
+        notes["the next run"] = host.puppet()
+
+        host.sh(BRING_IT_BACK)
+        host.write("/world/after-the-look", f"{start}; touch {TERMINATING}; {BEGIN_A_STOP}; {TAKE_A_SLOT}")
+        notes["seen whole, terminating"] = host.puppet()
+        notes["after seen whole, terminating"] = host.end_the_stop()
+        return Converged(host, [run for run in notes.values() if isinstance(run, Run)], notes)
 
     def shipped(self) -> Converged:
         """
@@ -760,15 +804,15 @@ class TestStoppedHost:
         """Puppet's log names the slot that isn't there or lacks its snapshot, and nothing is built."""
         run = stopped[name]
         assert (run.code, run.actions, run.runnerd) == (4, [], ["inactive", "enabled"]), run.output
-        assert f"runnerd must not start: this host lacks {slot}, or its snapshot 'clean'" in run.output
-        assert any(CONFIRMED in line for line in run.errors), run.errors
+        assert f"runnerd isn't started: this host lacks {slot}, or its snapshot 'clean'" in run.output
+        assert any(START in line for line in run.errors), run.errors
 
     def test_runnerd_isnt_started_again_when_nobody_knows(self, stopped: Dict[str, Run]) -> None:
         """Puppet's log has what Multipass said."""
         run = stopped["no answer"]
         assert (run.code, run.actions, run.runnerd) == (4, [], ["inactive", "enabled"]), run.output
         assert "stand-in: multipass list --snapshots --format csv: made to fail" in run.output
-        assert any(CONFIRMED in line for line in run.errors), run.errors
+        assert any(START in line for line in run.errors), run.errors
 
     def test_runnerd_starts_again_with_every_slot(self, stopped: Dict[str, Run]) -> None:
         """Nothing else is done."""
@@ -778,8 +822,6 @@ class TestStoppedHost:
 
 class TestInterruptedHost:
     """A host with the slots of its image, which lacks one while runnerd is neither up nor down."""
-
-    LACKS = "runnerd must not start: this host lacks runnerd-3, or its snapshot 'clean'"
 
     @pytest.fixture(name="interrupted")
     def _interrupted(self, hosts: Hosts) -> Converged:
@@ -793,22 +835,21 @@ class TestInterruptedHost:
         """Puppet takes one that systemd is about to start again for stopped, and would start it at once."""
         run = interrupted.notes["crashed"]
         assert (run.code, run.actions, run.runnerd) == (4, [], ["activating", "enabled"]), run.output
-        assert self.LACKS in run.output
+        assert LACKS_A_SLOT in run.output
 
     def test_no_start_is_queued_while_runnerd_stops(self, interrupted: Converged) -> None:
         """Puppet takes a runnerd that is stopping for stopped, and systemd would keep the start until the stop ends."""
         run = interrupted.notes["stopping"]
         assert (run.code, run.actions, run.runnerd) == (4, [], ["deactivating", "enabled"]), run.output
-        assert "runnerd must not start: it is stopping" in run.output
-        assert any(CONFIRMED in line for line in run.errors), run.errors
-        assert "start" not in interrupted.notes["jobs during the stop"]
-        assert interrupted.notes["state after the stop"] == "inactive"
+        assert "runnerd isn't started: it is stopping" in run.output
+        assert any(START in line for line in run.errors), run.errors
+        assert interrupted.notes["after the stop"] == ["stop", "inactive"]
 
     def test_after_the_stop_the_slots_decide(self, interrupted: Converged) -> None:
         """Puppet doesn't start runnerd without the slot, and does with it."""
         run = interrupted.notes["stopped"]
         assert (run.code, run.actions, run.runnerd) == (4, [], ["inactive", "enabled"]), run.output
-        assert self.LACKS in run.output
+        assert LACKS_A_SLOT in run.output
         run = interrupted.notes["whole again"]
         assert (run.code, run.actions, run.runnerd) == (2, [RUN], ["active", "enabled"]), run.output
 
@@ -817,7 +858,41 @@ class TestInterruptedHost:
         for name, state in (("draining", "deactivating"), ("drained", "inactive")):
             run = interrupted.notes[name]
             assert (run.errors, run.actions, run.runnerd) == ([], [], [state, "enabled"]), run.output
-        assert interrupted.notes["state after the drain"] == "inactive"
+        assert interrupted.notes["after the drain"] == ["stop", "inactive"]
+
+
+class TestOvertakenHost:
+    """A host on which a stop of runnerd begins while Puppet is at its start."""
+
+    @pytest.fixture(name="overtaken")
+    def _overtaken(self, hosts: Hosts) -> Converged:
+        """
+        :param hosts: Every host.
+        :return: The host, with its Puppet runs by name in the notes.
+        """
+        return hosts["overtaken"].result()
+
+    def test_a_runnerd_that_was_up_isnt_started_later_in_the_run(self, overtaken: Converged) -> None:
+        """That it was up is why nobody looked for its slots."""
+        run = overtaken.notes["seen up"]
+        assert (run.errors, run.actions, run.runnerd) == ([], [], ["deactivating", "enabled"]), run.output
+        assert overtaken.notes["after seen up"] == ["stop", "inactive"]
+
+    def test_a_start_after_the_look_doesnt_wait_for_a_stop(self, overtaken: Converged) -> None:
+        """systemd refuses it, and Puppet's log says so. The one start is the test's. The next run looks again."""
+        run = overtaken.notes["seen whole"]
+        assert (run.code, run.actions, run.runnerd) == (4, [RUN], ["deactivating", "enabled"]), run.output
+        assert "runnerd.service has 'stop' job queued" in run.output
+        assert overtaken.notes["after seen whole"] == ["stop", "inactive"]
+        run = overtaken.notes["the next run"]
+        assert (run.code, run.actions, run.runnerd) == (4, [], ["inactive", "enabled"]), run.output
+        assert LACKS_A_SLOT in run.output
+
+    def test_a_host_that_begins_to_terminate_is_left_alone(self, overtaken: Converged) -> None:
+        """The refused start is no error there."""
+        run = overtaken.notes["seen whole, terminating"]
+        assert (run.errors, run.actions, run.runnerd) == ([], [RUN], ["deactivating", "enabled"]), run.output
+        assert overtaken.notes["after seen whole, terminating"] == ["stop", "inactive"]
 
 
 class TestUnansweredHost:
@@ -838,7 +913,7 @@ class TestUnansweredHost:
         assert run.code == 6, run.output
         assert run.runnerd == ["inactive", "disabled"]
         assert "stand-in: multipass list --snapshots --format csv: made to fail" in run.output
-        assert any(CONFIRMED in line for line in run.errors), run.errors
+        assert any(START in line for line in run.errors), run.errors
 
     def test_the_next_run_doesnt_start_it_either(self, unanswered: Converged) -> None:
         """It has no catalog: it can't tell whether the host has to make its slots."""
