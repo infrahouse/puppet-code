@@ -1,5 +1,8 @@
 #!/bin/bash
 # Stand-in for snapd's client, with Multipass's snap: its files under /snap, and its daemon's unit.
+#
+# The check mark after the publisher is what the real one prints in a terminal. Into a pipe it prints ** instead. It is
+# here for a step that prints another byte than ASCII: see run-step.sh.
 set -euo pipefail
 . /world/bin/lib.sh
 unit=snap.multipass.multipassd.service
