@@ -222,7 +222,8 @@ Key technical profiles:
 - `runnerd_host::slots`: a new host's own slots, before runnerd first starts: Multipass, runnerd at the commit in
   `profile::runnerd_host::runnerd_commit`, the slots' firewall rules, the pool's slot image, and the VMs made from it.
   In the catalog only while the host lacks a slot and runnerd has never started, so a new commit reaches new hosts
-  only. What a step prints reaches Puppet through `run-step.sh`, as ASCII: Puppet runs without a locale on a host, and
-  fails a step on any other byte
+  only. An image that ships runnerd has to ship every slot too: `slots-state.sh` refuses the host otherwise. What a
+  step prints reaches Puppet through `run-step.sh`, as ASCII: Puppet runs without a locale on a host, and fails a step
+  on any other byte
 - `runnerd_host/*`, the rest: the drain on the Auto Scaling group's termination, and the release repository's one
   source

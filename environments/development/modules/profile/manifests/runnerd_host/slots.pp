@@ -22,6 +22,9 @@
 #   The commit of runnerd to install.
 # @param clone
 #   The directory runnerd is cloned to.
+# @param records
+#   The directory of what this host writes down while it makes its slots. That it is there says that runnerd's clone is
+#   the host's own, and not its image's: see slots-state.sh.
 # @param image_config
 #   The runnerd config that the slot image is made from.
 # @param image_file
@@ -35,6 +38,7 @@
 class profile::runnerd_host::slots (
   Pattern[/\A[0-9a-f]{40}\z/] $runnerd_commit,
   Stdlib::Absolutepath        $clone,
+  Stdlib::Absolutepath        $records,
   Hash[String[1], Data]       $image_config,
   Stdlib::Absolutepath        $image_file,
   String[1]                   $image_bucket,
@@ -57,6 +61,14 @@ class profile::runnerd_host::slots (
   $step = {
     'environment' => ['HOME=/root'],
     'logoutput'   => true,
+  }
+
+  # Before the clone: see slots-state.sh.
+  file { $records:
+    ensure => directory,
+    owner  => 'root',
+    group  => 'root',
+    mode   => '0755',
   }
 
   # --- Multipass ---
@@ -155,21 +167,13 @@ class profile::runnerd_host::slots (
   # Under other names the rules filter nothing, so no slot is made before this check has passed. It launches a VM of its
   # own and deletes it, and leaves nothing to see. What it said holds for the Multipass it asked, so that is what the
   # record names: the snap's revision.
-  file { '/var/lib/runnerd-host':
-    ensure => directory,
-    owner  => 'root',
-    group  => 'root',
-    mode   => '0755',
-  }
-
-  $names_record = '/var/lib/runnerd-host/names-checked-for-multipass'
+  $names_record = "${records}/names-checked-for-multipass"
   $multipass_revision = '/usr/bin/readlink /snap/multipass/current'
   exec { 'runnerd-host-names':
     *       => $step,
     command => "${run_step} 600 ${clone}/linux/runnerd-check-names && ${multipass_revision} > ${names_record}",
     unless  => "${multipass_revision} | /usr/bin/cmp --silent - ${names_record}",
     timeout => 660,
-    require => File['/var/lib/runnerd-host'],
   }
 
   # --- The slot image and the slots ---
@@ -234,6 +238,7 @@ class profile::runnerd_host::slots (
   # The drain first: these steps take minutes, and the group may end the host meanwhile. needrestart's exemptions before
   # the packages, whose install runs it.
   Class['profile::runnerd_host::drain']
+  -> File[$records]
   -> Exec['runnerd-host-snapd']
   -> Exec['runnerd-host-multipass']
   -> Exec['runnerd-host-multipass-hold']

@@ -13,6 +13,9 @@
 #     rules and both units, with runnerd disabled. Puppet manages none of it, and needs none of the fact's keys for the
 #     slot image.
 #
+# decided: an image with runnerd that lacks a slot is refused, before anything changes: one with fewer slots than the
+# fact asks for, or with slots of another name. Puppet makes slots with a runnerd it has installed, not with an image's.
+#
 # NO START WITHOUT THE SLOTS. Whichever it is, one step looks for the slots again and starts runnerd (start-runnerd.sh),
 # and nothing else that Puppet does starts it. Unless every slot is there with its snapshot, the step fails: on a new
 # host, and on one whose runnerd was stopped or has crashed. It makes no slot: a host that lost one after runnerd had
@@ -87,12 +90,17 @@ class profile::runnerd_host (
 
   # Multipass reads an image only from the snap's own directories.
   $image_file = '/var/snap/multipass/common/slot-cache/slot.qcow2'
+  $clone = '/root/runnerd'
+  # What a host that makes its slots writes down about it.
+  $records = '/var/lib/runnerd-host'
   $slots_state_command = [
     '/bin/bash',
     find_file('profile/runnerd_host/slots-state.sh'),
     $slot_host,
     String($runnerd['slots']),
     $image_file,
+    $clone,
+    $records,
   ]
   $slots_state = generate(*$slots_state_command)
 
@@ -128,8 +136,6 @@ class profile::runnerd_host (
     termination_hook_name => $runnerd['termination_hook_name'],
     instance_id           => $instance_id,
   }
-
-  $clone = '/root/runnerd'
 
   # The config holds no secret: token_command gets a new token each time, and nothing stores it.
   $config = {
@@ -186,6 +192,7 @@ class profile::runnerd_host (
     class { 'profile::runnerd_host::slots':
       runnerd_commit      => $runnerd_commit,
       clone               => $clone,
+      records             => $records,
       image_config        => $image_config,
       image_file          => $image_file,
       image_bucket        => $runnerd['slot_image_bucket'],

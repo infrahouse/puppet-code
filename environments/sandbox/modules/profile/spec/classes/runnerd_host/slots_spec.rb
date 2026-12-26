@@ -32,6 +32,7 @@ describe 'profile::runnerd_host' do
   # runnerd's README, "Setup: Linux" and "The slot image", in its order.
   order = [
     'Service[runnerd-drain.service]',
+    'File[/var/lib/runnerd-host]',
     'Exec[runnerd-host-snapd]',
     'Exec[runnerd-host-multipass]',
     'Exec[runnerd-host-multipass-hold]',
@@ -70,8 +71,7 @@ describe 'profile::runnerd_host' do
     end
 
     it 'has every step of the class' do
-      expect(of_the_steps.map(&:ref) - order.flatten).to eq(['File[/var/lib/runnerd-host]'])
-      is_expected.to contain_file('/var/lib/runnerd-host').that_comes_before('Exec[runnerd-host-names]')
+      expect(of_the_steps.map(&:ref) - order.flatten).to eq([])
     end
 
     it 'has the toolkit before the image' do
@@ -165,7 +165,8 @@ describe 'profile::runnerd_host' do
         '2100 /usr/bin/python3 /root/runnerd/runnerd.py build --force --config /etc/runnerd/runnerd.json',
       )
       script = %r{\A/bin/bash \S+/profile/files/runnerd_host/slots-state\.sh}
-      expect(step[:onlyif]).to match(%r{#{script} runnerd 3 #{image} \| /usr/bin/grep -qx missing\z})
+      directories = '/root/runnerd /var/lib/runnerd-host'
+      expect(step[:onlyif]).to match(%r{#{script} runnerd 3 #{image} #{directories} \| /usr/bin/grep -qx missing\z})
       expect(step[:timeout]).to eq(2160)
     end
 

@@ -25,7 +25,8 @@ PROFILE = ROOT / "modules/profile"
 TREES = [ROOT / "environments/development/modules/profile", ROOT / "environments/sandbox/modules/profile"]
 
 COMMIT = "57a05bfbfdfde142319d59779e9e8a861e66c764"
-OTHER_COMMIT = "0123456789abcdef0123456789abcdef01234567"
+OLDER_COMMIT = "0123456789abcdef0123456789abcdef01234567"
+LATER_COMMIT = "f" * 40
 SLOT_IMAGE = "/var/snap/multipass/common/slot-cache/slot.qcow2"
 SLOTS = ["runnerd-1", "runnerd-2", "runnerd-3"]
 MULTIPASSD = "snap.multipass.multipassd.service"
@@ -174,6 +175,7 @@ class Host:
         self._wait_until_booted()
         self.sh("mkdir -p /world/modules && cp -r /profile /world/modules/profile")
         self.write("/etc/facter/facts.d/ec2.json", json.dumps({"ec2_metadata": {"instance-id": "i-0123456789abcdef0"}}))
+        self.write("/world/commits", f"{OLDER_COMMIT}\n{COMMIT}\n{LATER_COMMIT}\n")
         self.set_fact(fact)
 
     @property
@@ -278,7 +280,7 @@ class Host:
             apt-get install -y -q nftables git > /dev/null 2>&1
             git clone --quiet https://github.com/infrahouse/runnerd.git /root/runnerd
             rm /root/runnerd/slot.yaml
-            echo {OTHER_COMMIT} > /root/runnerd/.git/HEAD
+            echo {OLDER_COMMIT} | tee /root/runnerd/.git/commits > /root/runnerd/.git/HEAD
             mkdir -p /etc/runnerd
             cp /root/runnerd/linux/*.nft /etc/runnerd/
             cp /root/runnerd/linux/runnerd-slot-rules /usr/local/sbin/
@@ -381,6 +383,7 @@ class Scenarios:
         scenarios = [
             self.failing,
             self.interrupted,
+            self.mismatched,
             self.new,
             self.older_fact,
             self.overtaken,
@@ -453,6 +456,23 @@ class Scenarios:
         notes["drained"] = host.puppet()
         return Converged(host, [run for run in notes.values() if isinstance(run, Run)], notes)
 
+    def mismatched(self) -> Converged:
+        """
+        A host whose image shipped three slots. The fact asks for four, twice. Then for three, first a snapshot short.
+
+        :return: The host. In the notes, its files before the first run and after each.
+        """
+        host = Host(self._docker, FACT)
+        host.ship_slots()
+        listed = "find /root/runnerd /world/vms /etc/{runnerd,systemd,apt} $(compgen -G '/var/lib/runnerd*') | sort"
+        files, runs, snapshot = [host.sh(listed)], [], "/world/vms/runnerd-2/clean"
+        for slots, change in ((4, "true"), (4, "true"), (3, f"rm {snapshot}"), (3, f"touch {snapshot}")):
+            host.set_fact({**FACT, "slots": slots})
+            host.sh(change)
+            runs.append(host.puppet())
+            files.append(host.sh(listed))
+        return Converged(host, runs, {"files": files})
+
     def new(self) -> Converged:
         """
         A new host: Puppet runs twice, then a third time with another commit of runnerd for the pin.
@@ -463,7 +483,7 @@ class Scenarios:
         runs = [host.puppet()]
         notes: Dict[str, object] = {"starts": host.starts}
         runs.append(host.puppet())
-        host.sh(f"sed -i s/{COMMIT}/{OTHER_COMMIT}/ /world/modules/profile/manifests/runnerd_host.pp")
+        host.sh(f"sed -i s/{COMMIT}/{OLDER_COMMIT}/ /world/modules/profile/manifests/runnerd_host.pp")
         runs.append(host.puppet())
         notes["starts at the end"] = host.starts
         return Converged(host, runs, notes)
@@ -780,7 +800,7 @@ class TestShippedSlots:
         assert shipped.host.ask(f"ls -d {made}").stdout == ""
         after = shipped.host.sh("find /root/runnerd /world/vms /usr/local/sbin -type f | sort")
         assert set(after.split()) - set(shipped.notes["files"].split()) == {"/usr/local/sbin/runnerd-drain"}
-        assert shipped.host.sh("cat /root/runnerd/.git/HEAD").strip() == OTHER_COMMIT
+        assert shipped.host.sh("cat /root/runnerd/.git/HEAD").strip() == OLDER_COMMIT
 
 
 class TestStoppedHost:
@@ -940,6 +960,17 @@ class TestOtherHosts:
         assert [said in run.output for run in no_bucket] == [True] * 3, no_bucket[1].output
         for run in (older, *no_bucket):
             assert (run.code, run.actions, run.runnerd) == (1, [], ["inactive"])
+
+    def test_an_image_ships_all_the_slots_or_none(self, hosts: Hosts) -> None:
+        """Otherwise Puppet says what doesn't match, and changes nothing. With the slots, runnerd starts."""
+        mismatched = hosts["mismatched"].result()
+        *refused, whole = mismatched.runs
+        for run, lacks in zip(refused, ["runnerd-4", "runnerd-4", "runnerd-2"]):
+            assert (run.code, run.actions, run.runnerd) == (1, [], ["inactive", "disabled"]), run.output
+            assert f"lacks {lacks}, or its snapshot 'clean'. An image has to have every slot" in run.output
+        before, *after, _ = mismatched.notes["files"]
+        assert after == [before, before, before.replace("/world/vms/runnerd-2/clean\n", "")]
+        assert (whole.code, whole.actions) == (2, [RUN]), whole.output
 
     def test_a_multipass_that_doesnt_answer_isnt_a_new_host(self, hosts: Hosts) -> None:
         """Puppet says that it can't tell, and starts nothing. With an answer, it sees the slots."""
