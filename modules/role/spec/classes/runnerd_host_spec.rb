@@ -30,9 +30,28 @@ describe 'role::runnerd_host' do
         is_expected.to contain_class('profile::runnerd_host')
       end
 
-      it 'names the slots as the image does' do
+      it 'names the slots as an image that ships them does' do
         config = JSON.parse(catalogue.resource('file', '/etc/runnerd/runnerd.json')[:content])
         expect(config).to include('host' => 'runnerd', 'runner_prefix' => 'i-0123456789abcdef0')
+      end
+
+      it 'makes a new host\'s slots, by the environment\'s own copy of the steps' do
+        is_expected.to contain_class('profile::runnerd_host::slots')
+        copies = [directory, root].map { |parent| File.join(parent, 'modules/profile') }
+        copy = File.realpath(copies.find { |path| File.exist?(path) })
+        steps = catalogue.resource('exec', 'runnerd-host-slots')
+        expect(File.realpath(steps.file)).to eq(File.join(copy, 'manifests/runnerd_host/slots.pp'))
+        script = steps[:onlyif][%r{\A/bin/bash (\S+)}, 1]
+        expect(File.realpath(script)).to eq(File.join(copy, 'files/runnerd_host/slots-state.sh'))
+      end
+
+      ['made', 'shipped'].each do |state|
+        context "with #{state} slots" do
+          let(:facts) { runnerd_host_facts(runnerd_fact, environment: environment, slots_state: state) }
+
+          it { is_expected.to compile.with_all_deps }
+          it { is_expected.not_to contain_class('profile::runnerd_host::slots') }
+        end
       end
 
       it 'keeps ssm-user\'s sudo, the only way in' do

@@ -7,7 +7,13 @@ describe 'profile::runnerd_host' do
   # What the role includes with it: the init stage, the toolkit and the AWS CLI are the base profile's.
   let(:pre_condition) { "include 'profile::base'" }
   let(:runnerd) { runnerd_fact }
-  let(:facts) { runnerd_host_facts(runnerd) }
+  # What slots-state.sh says of the host, and the class that makes the slots.
+  let(:slots_state) { 'missing' }
+  let(:facts) { runnerd_host_facts(runnerd, slots_state: slots_state) }
+  let(:steps) { 'profile::runnerd_host::slots' }
+
+  # The fact of a module that doesn't pass the slot image's keys yet.
+  let(:older_fact) { runnerd_fact.reject { |key, _| SLOT_IMAGE_KEYS.include?(key) } }
 
   # The content of a file in the catalog.
   def content_of(path)
@@ -25,12 +31,9 @@ describe 'profile::runnerd_host' do
   describe 'the config' do
     let(:written) { JSON.parse(content_of('/etc/runnerd/runnerd.json')) }
 
-    it 'is root\'s, and readable by all: it holds no secret' do
-      is_expected.to contain_file('/etc/runnerd/runnerd.json').with(owner: 'root', group: 'root', mode: '0644')
-    end
-
-    it 'holds the fact\'s values' do
-      expect(written).to eq(
+    # On a host whose image shipped the slots: `cloud_init` is base.yaml, and nothing is said of an image or a disk.
+    let(:of_shipped_slots) do
+      {
         'org' => 'infrahouse',
         'host' => 'runnerd',
         'runner_prefix' => 'i-0123456789abcdef0',
@@ -47,7 +50,43 @@ describe 'profile::runnerd_host' do
           '--org', 'infrahouse'
         ],
         'reset' => 'snapshot',
+      }
+    end
+    let(:of_the_slot_image) do
+      of_shipped_slots.merge(
+        'image' => 'file:///var/snap/multipass/common/slot-cache/slot.qcow2',
+        'cloud_init' => '/root/runnerd/slot.yaml',
+        'disk' => '30G',
       )
+    end
+
+    it 'is root\'s, and readable by all: it holds no secret' do
+      is_expected.to contain_file('/etc/runnerd/runnerd.json').with(owner: 'root', group: 'root', mode: '0644')
+    end
+
+    ['missing', 'made'].each do |state|
+      context "with #{state} slots" do
+        let(:slots_state) { state }
+
+        # As lists, for the keys' order: a file that a second run writes in another order is a change.
+        it 'holds the fact\'s values, and names the slot image, but not its contents' do
+          expect(written.to_a).to eq(of_the_slot_image.to_a)
+        end
+      end
+    end
+
+    context 'on a host whose image shipped the slots' do
+      let(:slots_state) { 'shipped' }
+
+      it 'names no slot image, whatever the fact has' do
+        expect(written).to eq(of_shipped_slots)
+      end
+
+      context 'without the slot image\'s keys' do
+        let(:runnerd) { older_fact }
+
+        it { expect(written).to eq(of_shipped_slots) }
+      end
     end
 
     context 'with another pool\'s fact, whose values would break a document joined from strings' do
@@ -60,6 +99,7 @@ describe 'profile::runnerd_host' do
           'slots' => 6,
           'slot_vcpus' => 4,
           'slot_memory_gb' => 16,
+          'slot_disk_gb' => 100,
         )
       end
       let(:params) { { slot_host: 'pool' } }
@@ -73,7 +113,9 @@ describe 'profile::runnerd_host' do
           'slots' => 6,
           'cpus' => 4,
           'memory' => '16G',
-          'cloud_init' => '/root/runnerd/base.yaml',
+          'image' => 'file:///var/snap/multipass/common/slot-cache/slot.qcow2',
+          'cloud_init' => '/root/runnerd/slot.yaml',
+          'disk' => '100G',
           'labels' => ['self-hosted', "a \"quoted\" label\\\n"],
           'token_command' => [
             '/usr/local/bin/ih-github', 'runner-app-token',
@@ -88,7 +130,7 @@ describe 'profile::runnerd_host' do
   end
 
   describe 'the fact' do
-    runnerd_fact.each_key do |key|
+    (runnerd_fact.keys - SLOT_IMAGE_KEYS).each do |key|
       context "without #{key}" do
         let(:runnerd) { runnerd_fact.reject { |name, _| name == key } }
 
@@ -108,8 +150,65 @@ describe 'profile::runnerd_host' do
       it { is_expected.to compile.and_raise_error(%r{runnerd\.labels must be .*; runnerd\.slots must be }) }
     end
 
+    describe 'the slot image\'s keys' do
+      SLOT_IMAGE_KEYS.each do |key|
+        context "without #{key}" do
+          let(:runnerd) { runnerd_fact.reject { |name, _| name == key } }
+
+          it 'says so on a host that has to make its slots' do
+            is_expected.to compile.and_raise_error(
+              %r{This host makes its own slots, and its fact 'runnerd' has no #{key}\W},
+            )
+          end
+        end
+
+        context "with #{key} of a wrong type" do
+          let(:runnerd) { runnerd_fact.merge(key => runnerd_fact[key].is_a?(Integer) ? '3' : 3) }
+
+          it { is_expected.to compile.and_raise_error(%r{runnerd\.#{key} must be .*, got }) }
+
+          context 'on a host whose image shipped the slots' do
+            let(:slots_state) { 'shipped' }
+
+            it { is_expected.to compile.with_all_deps }
+          end
+        end
+      end
+
+      context 'with none of them' do
+        let(:runnerd) { older_fact }
+
+        it 'names them all' do
+          is_expected.to compile.and_raise_error(
+            %r{has no slot_disk_gb, no slot_image_bucket, no packages, no apt_repositories, no prepull_images},
+          )
+        end
+
+        context 'on a host whose image shipped the slots' do
+          let(:slots_state) { 'shipped' }
+
+          it { is_expected.to compile.with_all_deps }
+        end
+      end
+
+      # On a host, Puppet makes an empty string of a null inside a structured fact.
+      SLOT_IMAGE_KEYS.product([nil, '']).each do |key, nothing|
+        context "with #{key} that is #{nothing.inspect}" do
+          let(:runnerd) { runnerd_fact.merge(key => nothing) }
+
+          it { is_expected.to compile.and_raise_error(%r{its fact 'runnerd' has no #{key}\W}) }
+        end
+      end
+
+      context 'with nothing for the image but base.yaml' do
+        let(:runnerd) { runnerd_fact.merge('packages' => [], 'apt_repositories' => [], 'prepull_images' => []) }
+
+        it { is_expected.to compile.with_all_deps }
+      end
+    end
+
     context 'when there is none' do
-      let(:facts) { runnerd_host_facts(runnerd).reject { |name, _| name == 'runnerd' } }
+      let(:facts) { super().reject { |name, _| name == 'runnerd' } }
 
       it { is_expected.to compile.and_raise_error(%r{The fact 'runnerd' must be a Hash, got Undef}) }
     end
@@ -122,9 +221,38 @@ describe 'profile::runnerd_host' do
   end
 
   context 'without an instance ID' do
-    let(:facts) { runnerd_host_facts(runnerd).reject { |name, _| name == 'ec2_metadata' } }
+    let(:facts) { super().reject { |name, _| name == 'ec2_metadata' } }
 
     it { is_expected.to compile.and_raise_error(%r{The fact 'ec2_metadata' has no instance-id}) }
+  end
+
+  # On every host, whatever slots-state.sh said when the catalog was compiled.
+  describe 'runnerd\'s start' do
+    ['missing', 'made', 'shipped'].each do |state|
+      context "with #{state} slots" do
+        let(:slots_state) { state }
+        let(:runnerd) { runnerd_fact.merge('slots' => 7) }
+        let(:params) { { slot_host: 'pool' } }
+
+        it 'is a step that looks for the host\'s slots, unless runnerd is up or the host is terminating' do
+          marker = '/var/lib/runnerd-drain/terminating'
+          is_expected.to contain_exec('runnerd-host-start').with(
+            command: %r{\A/bin/bash \S+/run-step\.sh 240 /bin/bash \S+/start-runnerd\.sh pool 7 #{marker}\z},
+            unless: ['/usr/bin/systemctl is-active --quiet runnerd.service', "/usr/bin/test -e #{marker}"],
+            onlyif: nil,
+            refreshonly: nil,
+            logoutput: true,
+            timeout: 300,
+          )
+        end
+
+        # Puppet would start a runnerd that has begun to stop since the step saw it up.
+        it 'is nothing that the service does: it is enabled, after the step' do
+          is_expected.to contain_service('runnerd.service')
+            .with(enable: true, ensure: nil, start: nil).that_requires('Exec[runnerd-host-start]')
+        end
+      end
+    end
   end
 
   describe 'the services' do
@@ -139,13 +267,28 @@ describe 'profile::runnerd_host' do
       (notifiers + held.select { |resource| resource[:subscribe] }).map(&:ref)
     end
 
-    ['runnerd-slot-rules.service', 'runnerd.service'].each do |unit|
-      it "#{unit} is enabled and running" do
-        is_expected.to contain_service(unit).with(ensure: 'running', enable: true)
-      end
+    ['missing', 'made', 'shipped'].each do |state|
+      context "with #{state} slots" do
+        let(:slots_state) { state }
 
-      it "#{unit} is refreshed by nothing" do
-        expect(refreshes_of(catalogue.resource('service', unit))).to eq([])
+        it 'runnerd-slot-rules.service is enabled and running' do
+          is_expected.to contain_service('runnerd-slot-rules.service').with(ensure: 'running', enable: true)
+        end
+
+        ['runnerd-slot-rules.service', 'runnerd.service'].each do |unit|
+          it "#{unit} is refreshed by nothing" do
+            expect(refreshes_of(catalogue.resource('service', unit))).to eq([])
+          end
+        end
+
+        it 'nothing restarts, stops or starts a unit but the services themselves' do
+          execs = catalogue.resources.select { |resource| resource.type == 'Exec' }
+          commands = execs.map { |exec| exec[:command].to_s }
+          systemctl = commands.grep(%r{systemctl|service }).reject { |command| command.end_with?(' daemon-reload') }
+          expect(systemctl.grep(%r{multipass|runnerd})).to eq([])
+          expect(commands.grep(%r{start-runnerd}).length).to eq(1)
+          expect(commands.grep(%r{snap (restart|stop|start|remove|revert|disable)|multipass (stop|delete)})).to eq([])
+        end
       end
     end
 
@@ -158,13 +301,41 @@ describe 'profile::runnerd_host' do
       )
     end
 
-    it 'nothing else in the catalog is about them or about multipassd' do
-      names = %r{multipass|snap |runnerd(-slot-rules)?\.service(?!\.d/)}
-      about = catalogue.resources.select do |resource|
-        ['Service', 'Exec', 'Package'].include?(resource.type) &&
-          [resource.title, *resource.to_hash.values].join(' ').match?(names)
+    ['made', 'shipped'].each do |state|
+      context "with #{state} slots" do
+        let(:slots_state) { state }
+
+        it 'nothing else in the catalog is about them, about multipassd or about what the steps make' do
+          is_expected.not_to contain_class(steps)
+          names = %r{multipass|snap |/root/runnerd|slot-image|runnerd(-slot-rules)?\.service(?!\.d/)}
+          about = catalogue.resources.select do |resource|
+            ['Service', 'Exec', 'Package'].include?(resource.type) &&
+              [resource.title, *resource.to_hash.values].join(' ').match?(names)
+          end
+          expect(about.map(&:ref)).to contain_exactly(
+            'Exec[runnerd-host-start]', 'Service[runnerd-slot-rules.service]', 'Service[runnerd.service]'
+          )
+          expect(catalogue.resources.map(&:ref).grep(%r{runnerd-host-})).to contain_exactly(
+            'Exec[runnerd-host-utc]', 'Exec[runnerd-host-start]'
+          )
+        end
+
+        it 'installs no package for the slots' do
+          ['git', 'nftables', 'qemu-utils'].each { |name| is_expected.not_to contain_package(name) }
+        end
+
+        it 'leaves what the host has' do
+          [
+            '/etc/systemd/system/runnerd.service',
+            '/etc/systemd/system/runnerd-slot-rules.service',
+            '/usr/local/sbin/runnerd-slot-rules',
+            '/etc/runnerd/slots.nft',
+            '/etc/runnerd/image.json',
+            '/var/snap/multipass/common/slot-cache',
+            '/root/runnerd',
+          ].each { |path| is_expected.not_to contain_file(path) }
+        end
       end
-      expect(about.map(&:ref)).to contain_exactly('Service[runnerd-slot-rules.service]', 'Service[runnerd.service]')
     end
 
     it 'runnerd starts only once everything it starts with is there' do
@@ -177,16 +348,7 @@ describe 'profile::runnerd_host' do
         'Service[runnerd-drain.service]',
         'File[/etc/needrestart/conf.d/90-runnerd-host.conf]',
         'Exec[runnerd-host-utc]',
-      ].each { |before| is_expected.to contain_service('runnerd.service').that_requires(before) }
-    end
-
-    it 'leaves what the image has to the image' do
-      [
-        '/etc/systemd/system/runnerd.service',
-        '/etc/systemd/system/runnerd-slot-rules.service',
-        '/usr/local/sbin/runnerd-slot-rules',
-        '/root/runnerd',
-      ].each { |path| is_expected.not_to contain_file(path) }
+      ].each { |before| is_expected.to contain_exec('runnerd-host-start').that_requires(before) }
     end
   end
 

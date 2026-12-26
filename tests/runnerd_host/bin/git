@@ -1,0 +1,27 @@
+#!/bin/bash
+# Stand-in for git, with one repository: runnerd's. A clone has the commits in /world/commits, and is at the last one.
+set -euo pipefail
+. /world/bin/lib.sh
+
+case "$*" in
+  "clone --quiet https://github.com/infrahouse/runnerd.git /root/runnerd")
+    action "git $*"
+    cp -r /world/runnerd /root/runnerd
+    mkdir /root/runnerd/.git
+    cp /world/commits /root/runnerd/.git/commits
+    tail -1 /world/commits > /root/runnerd/.git/HEAD
+    ;;
+  "-C /root/runnerd checkout --quiet --detach "*)
+    action "git $*"
+    grep -qx "${*: -1}" /root/runnerd/.git/commits || { echo "fatal: unable to read tree (${*: -1})" >&2; exit 128; }
+    [ -e /world/checkout-does-nothing ] || echo "${*: -1}" > /root/runnerd/.git/HEAD
+    ;;
+  "-C /root/runnerd rev-parse HEAD")
+    question "git $*"
+    cat /root/runnerd/.git/HEAD
+    ;;
+  *)
+    echo "stand-in: git $*: unknown" >&2
+    exit 2
+    ;;
+esac

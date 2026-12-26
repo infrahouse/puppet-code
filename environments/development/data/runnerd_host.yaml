@@ -2,6 +2,6 @@
 classes:
   - role::runnerd_host
 
-# The name the image's slots are built under: runnerd-1 to runnerd-<slots>. The image and this must agree, or runnerd
-# finds no slot to restore. What differs per pool comes from the `runnerd` fact.
+# The slots' name: runnerd-1 to runnerd-<slots>. A host makes its slots under it. An image that ships its slots has to
+# have them all under this name: Puppet refuses the host otherwise. What differs per pool comes from the `runnerd` fact.
 profile::runnerd_host::slot_host: "runnerd"

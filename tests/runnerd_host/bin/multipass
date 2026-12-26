@@ -1,0 +1,26 @@
+#!/bin/bash
+# Stand-in for Multipass's client, for what Puppet asks it itself. runnerd's stand-ins keep the VMs by themselves.
+set -euo pipefail
+. /world/bin/lib.sh
+question "multipass $*"
+[ -e /run/multipassd.socket ] || { echo 'list failed: cannot connect to the multipass socket' >&2; exit 2; }
+# As the snap's client does.
+[ -n "${HOME:-}" ] || { echo 'cannot determine a home directory' >&2; exit 1; }
+
+case "$*" in
+  "list")
+    ls /world/vms
+    ;;
+  "list --snapshots --format csv")
+    echo 'Instance,Snapshot,Parent,Comment'
+    for vm in /world/vms/*; do
+      [ ! -e "$vm/clean" ] || echo "${vm##*/},clean,,"
+    done
+    # What a test has happen once Multipass has looked, and before Puppet knows.
+    happens after-the-look
+    ;;
+  *)
+    echo "stand-in: multipass $*: unknown" >&2
+    exit 2
+    ;;
+esac
