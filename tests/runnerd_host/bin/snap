@@ -38,8 +38,8 @@ ExecStart=/world/bin/multipassd
 UNIT
     systemctl daemon-reload
     systemctl start "$unit"
-    # The real one restarts once by itself, seconds after it has first answered.
-    systemd-run --quiet --on-active=8 systemctl restart "$unit"
+    # The real one restarts once by itself, seconds after it has first answered. A timer may be a minute late otherwise.
+    systemd-run --quiet --on-active=8 --timer-property=AccuracySec=100ms systemctl restart "$unit"
     echo 'multipass 1.16.1 from Canonical✓ installed'
     ;;
   "refresh --hold multipass")

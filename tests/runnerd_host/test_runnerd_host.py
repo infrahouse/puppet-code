@@ -337,11 +337,7 @@ FAILURES = {
     "snapd isn't ready": ("Exec[runnerd-host-snapd]", "^snap wait", f"stand-in: {SNAPD}: made to fail"),
     "no Multipass": ("Exec[runnerd-host-multipass]", "^snap install", f"stand-in: {INSTALL}: made to fail"),
     "no hold": ("Exec[runnerd-host-multipass-hold]", "^snap refresh", f"stand-in: {HOLD}: made to fail"),
-    "multipassd doesn't answer": (
-        "Exec[runnerd-host-multipassd]",
-        "^multipass list$",
-        "stand-in: multipass list: made to fail",
-    ),
+    "multipassd doesn't answer": ("Exec[runnerd-host-multipassd]", "^multipass list$", "multipass list: made to fail"),
     "a package that isn't there": ("Package[nftables]", ("mv", "/world/packages/nftables.deb"), "nftables"),
     "no clone": ("Exec[runnerd-host-clone]", "^git clone", f"stand-in: {CLONE}: made to fail"),
     "no such commit": ("Exec[runnerd-host-checkout]", "^git .* checkout", f"stand-in: {CHECKOUT}: made to fail"),
@@ -404,9 +400,10 @@ class Scenarios:
         :return: The host.
         """
         host = Host(self._docker, FACT)
-        # Otherwise the step would wait five minutes for an answer.
-        steps = "/world/modules/profile/manifests/runnerd_host/slots.pp"
-        host.sh(f"sed -i 's/multipassd_answers}} 300/multipassd_answers}} 25/' {steps}")
+        # Otherwise the step would wait five minutes for an answer, and take none from a daemon younger than 20 s.
+        profile = "/world/modules/profile"
+        host.sh(f"sed -i 's/_answers}} 300/_answers}} 15/' {profile}/manifests/runnerd_host/slots.pp")
+        host.sh(f"sed -i s/SETTLED_SECONDS=20/SETTLED_SECONDS=3/ {profile}/files/runnerd_host/multipassd-answers.sh")
         runs = []
         for _, how, _ in FAILURES.values():
             if isinstance(how, str):
