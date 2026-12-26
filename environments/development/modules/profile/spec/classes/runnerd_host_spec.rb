@@ -191,10 +191,13 @@ describe 'profile::runnerd_host' do
         end
       end
 
-      context 'with a bucket that is null' do
-        let(:runnerd) { runnerd_fact.merge('slot_image_bucket' => nil) }
+      # On a host, Puppet makes an empty string of a null inside a structured fact.
+      SLOT_IMAGE_KEYS.product([nil, '']).each do |key, nothing|
+        context "with #{key} that is #{nothing.inspect}" do
+          let(:runnerd) { runnerd_fact.merge(key => nothing) }
 
-        it { is_expected.to compile.and_raise_error(%r{its fact 'runnerd' has no slot_image_bucket}) }
+          it { is_expected.to compile.and_raise_error(%r{its fact 'runnerd' has no #{key}\W}) }
+        end
       end
 
       context 'with nothing for the image but base.yaml' do

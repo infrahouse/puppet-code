@@ -104,7 +104,8 @@ class profile::runnerd_host (
   }
 
   if $slots_from_image {
-    $missing_keys = $slot_image_fact_types.keys.filter |$key| { $runnerd[$key] =~ Undef }
+    # Of a null inside a structured fact, Puppet makes an empty string.
+    $missing_keys = $slot_image_fact_types.keys.filter |$key| { $runnerd[$key] in [undef, ''] }
     unless empty($missing_keys) {
       fail("This host makes its own slots, and its fact 'runnerd' has no ${join($missing_keys, ', no ')}")
     }

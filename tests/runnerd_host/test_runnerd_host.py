@@ -470,14 +470,17 @@ class Scenarios:
 
     def older_fact(self) -> Converged:
         """
-        A host that has to make its slots, with the older fact; then with every key but the bucket.
+        A host that has to make its slots, with the older fact. Then with every key but the bucket, with a bucket that
+        is null, and with an empty one.
 
         :return: The host.
         """
         host = Host(self._docker, OLDER_FACT)
-        runs = [host.puppet()]
-        host.set_fact({key: value for key, value in FACT.items() if key != "slot_image_bucket"})
-        runs.append(host.puppet())
+        runs = []
+        without = {key: value for key, value in FACT.items() if key != "slot_image_bucket"}
+        for fact in (OLDER_FACT, without, {**without, "slot_image_bucket": None}, {**without, "slot_image_bucket": ""}):
+            host.set_fact(fact)
+            runs.append(host.puppet())
         return Converged(host, runs, {})
 
     def overtaken(self) -> Converged:
@@ -931,11 +934,11 @@ class TestOtherHosts:
 
     def test_a_host_that_makes_its_slots_needs_the_bucket(self, hosts: Hosts) -> None:
         """It says so, and does nothing."""
-        older, no_bucket = hosts["older_fact"].result().runs
+        older, *no_bucket = hosts["older_fact"].result().runs
         assert "has no slot_disk_gb, no slot_image_bucket, no packages, " in older.output
         said = "This host makes its own slots, and its fact 'runnerd' has no slot_image_bucket (file:"
-        assert said in no_bucket.output
-        for run in (older, no_bucket):
+        assert [said in run.output for run in no_bucket] == [True] * 3, no_bucket[1].output
+        for run in (older, *no_bucket):
             assert (run.code, run.actions, run.runnerd) == (1, [], ["inactive"])
 
     def test_a_multipass_that_doesnt_answer_isnt_a_new_host(self, hosts: Hosts) -> None:
