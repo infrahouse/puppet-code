@@ -95,6 +95,7 @@ roles `runnerd_host` and `github_runner` have rspec-puppet tests. The runnerd ho
 make test-spec   # needs Ruby 3.2 and Bundler
 make test-drain  # needs pytest
 ```
+What `ih-github runnerd-host` does on a host is tested in infrahouse-toolkit, where its code is.
 
 No Makefile target may be named `test` or `check`: debhelper would run it in the package's build.
 
@@ -209,6 +210,8 @@ Key technical profiles:
 - `github_runner::cloudwatch_agent`: ships the runner host's logs and metrics, disk use per host and per Auto Scaling
   group among them. The fact `github_runner` turns it on, with the log group in `cloudwatch_log_group`. Its header is
   the contract with terraform-aws-actions-runner
-- `runnerd_host`: runnerd's config from the host's `runnerd` fact, and its services. Never restarts runnerd, its rules'
-  unit or multipassd
+- `runnerd_host`: writes the settings of infrahouse-toolkit's `ih-github runnerd-host`, from the host's `runnerd` fact,
+  and calls it. That command installs Multipass and runnerd, makes the host's slots and starts runnerd. Never a restart
+  of runnerd, its rules' unit or multipassd: the catalog has no resource for them, on purpose, and nothing may notify
+  the call. Changed settings and a new `runnerd_commit` reach new hosts only
 - `runnerd_host/*`: the drain on the Auto Scaling group's termination, and the release repository's one source

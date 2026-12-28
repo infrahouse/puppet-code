@@ -1,57 +1,52 @@
 # @summary: A runnerd host: GitHub Actions runners, a VM per job.
 #
-# terraform-aws-actions-runner's runnerd mode launches the host from an image that has everything runnerd needs but its
-# config: Multipass, runnerd in /root/runnerd, the slots built and snapshotted, the slots' firewall rules and both
-# units. This class writes the config from the host's `runnerd` fact, then enables and starts runnerd. The image leaves
-# runnerd disabled: started on the image's build config, it would keep that config, because nothing restarts it.
+# terraform-aws-actions-runner's runnerd mode launches the host, and passes what differs per pool in the host's
+# `runnerd` fact. One command of infrahouse-toolkit makes a runner host out of it: `ih-github runnerd-host`. It installs
+# Multipass and runnerd, gets the pool's slot image, makes the host's slots from it, the VMs that the jobs run in, and
+# starts runnerd. On a host whose image came with its slots, it writes runnerd's config and starts runnerd. Its page
+# says what it does on each kind of host, what it refuses, and what it writes: runnerd's config,
+# /etc/runnerd/runnerd.json, is the command's too.
+#
+# What is Puppet's: the command's settings, the call, and what has to be there before runnerd's first start: the drain,
+# needrestart's exemptions and UTC.
 #
 # NEVER A RESTART. runnerd holds the sessions of the running jobs, and it needs the rules' unit and multipassd: a
-# restart of any of the three drains runnerd first, for as long as its longest job. So no resource may notify or
-# subscribe Service['runnerd.service'], Service['runnerd-slot-rules.service'] or multipassd, and nothing may notify a
-# class that contains them. A changed config waits for runnerd's next start, which is a new host. needrestart is told
-# the same, below.
-#
-# The unit files, Multipass and /root/runnerd are the image's: Puppet manages none of them.
+# restart of any of the three drains runnerd first, for as long as its longest job. So Puppet has no resource for them:
+# they are the command's, which never restarts or stops one. Nothing may notify the call, or a class that contains it,
+# and the call subscribes to nothing. Changed settings change nothing on a host whose runnerd has started: they reach
+# new hosts only. needrestart is told the same, below.
 #
 # A TERMINATING HOST STAYS DRAINED: see profile::runnerd_host::drain, which has to be in place before runnerd starts.
 #
 # @param slot_host
-#   The name the image's slots are built under: `<slot_host>-1` to `<slot_host>-<slots>`. runnerd finds no slot to
-#   restore under any other name.
+#   The slots' name: `<slot_host>-1` to `<slot_host>-<slots>`. An image that ships its slots has built them under this
+#   name.
+# @param runnerd_commit
+#   The commit of runnerd that a host installs. A new one reaches new hosts only.
 class profile::runnerd_host (
-  String[1] $slot_host = 'runnerd',
+  String[1]                   $slot_host      = 'runnerd',
+  Pattern[/\A[0-9a-f]{40}\z/] $runnerd_commit = '57a05bfbfdfde142319d59779e9e8a861e66c764',
 ) {
-
-  # The fact's keys and types, as terraform-aws-actions-runner's docs/runnerd.md tables them ("The host's Puppet role
-  # and facts"). A key that isn't here is ignored: the module may add one before this class reads it, and a host with
-  # that module must still converge.
-  $fact_types = {
-    'github_org_name'        => String[1],
-    'github_app_id'          => Integer[1],
-    'github_app_kms_key_arn' => String[1],
-    'labels'                 => Array[String[1], 1],
-    'slots'                  => Integer[1],
-    'slot_vcpus'             => Integer[1],
-    'slot_memory_gb'         => Integer[1],
-    'termination_hook_name'  => String[1],
-    'asg_name'               => String[1],
-    'aws_region'             => String[1],
-  }
 
   $runnerd = $facts['runnerd'] ? {
     Hash    => $facts['runnerd'],
     default => fail("The fact 'runnerd' must be a Hash, got ${type($facts['runnerd'], 'generalized')}"),
   }
 
-  $fact_errors = $fact_types.filter |$key, $type| { $runnerd[$key] !~ $type }.map |$key, $type| {
-    $got = $key in $runnerd ? {
-      true  => type($runnerd[$key]),
-      false => 'no such key',
+  # decided: Puppet checks the three keys that the drain needs, and nothing else of the fact. If one is wrong, there is
+  # no catalog, and so no call. The other keys are the command's to check: it knows which ones this host needs, and
+  # names every one that is missing or wrong. So one mistake never gets two messages.
+  $drain_problems = ['aws_region', 'asg_name', 'termination_hook_name'].map |$key| {
+    $runnerd[$key] ? {
+      String[1] => undef,
+      # Of a null inside a structured fact, Puppet makes an empty string.
+      undef     => "it has no ${key}",
+      ''        => "it has no ${key}",
+      default   => "${key} must be a string, got ${type($runnerd[$key], 'generalized')}",
     }
-    "runnerd.${key} must be ${type}, got ${got}"
-  }
-  unless empty($fact_errors) {
-    fail("The fact 'runnerd' is wrong: ${join($fact_errors, '; ')}")
+  }.filter |$problem| { $problem =~ NotUndef }
+  unless empty($drain_problems) {
+    fail("The fact 'runnerd' is wrong: ${join($drain_problems, '; ')}")
   }
 
   $instance_id = $facts.dig('ec2_metadata', 'instance-id')
@@ -70,31 +65,17 @@ class profile::runnerd_host (
     instance_id           => $instance_id,
   }
 
-  # `run` reads neither the slots' contents (apt_repositories, packages, prepull_images) nor their disk: the image's
-  # build owns them. The config holds no secret: token_command gets a new token each time, and nothing stores it.
-  $config = {
-    'org'           => $runnerd['github_org_name'],
-    'host'          => $slot_host,
-    # Every host boots one image, whose slots have the same names. The prefix is what tells the hosts' runners apart.
-    'runner_prefix' => $instance_id,
-    'multipass'     => '/snap/bin/multipass',
-    'slots'         => $runnerd['slots'],
-    'cpus'          => $runnerd['slot_vcpus'],
-    'memory'        => "${runnerd['slot_memory_gb']}G",
-    'cloud_init'    => '/root/runnerd/base.yaml',
-    'labels'        => $runnerd['labels'],
-    'token_command' => [
-      '/usr/local/bin/ih-github',
-      'runner-app-token',
-      '--app-id',
-      String($runnerd['github_app_id']),
-      '--kms-key-arn',
-      $runnerd['github_app_kms_key_arn'],
-      '--org',
-      $runnerd['github_org_name'],
-    ],
-    'reset'         => 'snapshot',
+  # The whole fact, as the host has it: terraform-aws-actions-runner's docs/runnerd.md tables its keys ("The host's
+  # Puppet role and facts"), and the command ignores one that it doesn't know. The last four are Puppet's own. None is a
+  # secret.
+  $settings = $runnerd + {
+    'slot_host'          => $slot_host,
+    # The slots have the same names on every host. The prefix is what tells the hosts' runners apart.
+    'runner_prefix'      => $instance_id,
+    'runnerd_commit'     => $runnerd_commit,
+    'terminating_marker' => $profile::runnerd_host::drain::marker,
   }
+  $settings_file = '/etc/runnerd/host.json'
 
   file { '/etc/runnerd':
     ensure => directory,
@@ -103,12 +84,12 @@ class profile::runnerd_host (
     mode   => '0755',
   }
 
-  file { '/etc/runnerd/runnerd.json':
+  file { $settings_file:
     ensure  => file,
     owner   => 'root',
     group   => 'root',
     mode    => '0644',
-    content => stdlib::to_json_pretty($config),
+    content => stdlib::to_json_pretty($settings),
   }
 
   # needrestart is declared via ensure_packages because profile::github_runner::service and profile::elastic::service
@@ -130,23 +111,47 @@ class profile::runnerd_host (
     unless  => '/usr/bin/timedatectl show --property=Timezone | /usr/bin/grep -qx Timezone=Etc/UTC',
   }
 
-  service { 'runnerd-slot-rules.service':
-    ensure => running,
-    enable => true,
-  }
+  # decided: how long a host waits for another host's slot image, in seconds. It is the command's own default, given
+  # here because Puppet's limit below has to fit it. No parameter: the launch hook ends any pool's host 1800 seconds
+  # after its launch, and the longest start that still has to succeed waits this long and then builds the image itself.
+  $image_timeout = 900
 
-  # runnerd's first start reads the host's config, has the command that gets its token, and finds the drain and the
-  # needrestart exemption in place. `require` orders, and never restarts.
-  service { 'runnerd.service':
-    ensure  => running,
-    enable  => true,
-    require => [
+  # decided: a run is skipped once systemd says that runnerd is up and that its unit is enabled: the command would find
+  # nothing to do. Any other answer, or none within 30 seconds, runs the command, which looks for itself. Enabled too,
+  # because a run that was cut off right after runnerd's start leaves that to the next one.
+  $ask_systemd = '/usr/bin/timeout 30 /usr/bin/systemctl'
+
+  # `require` orders, and never runs it again: runnerd's first start finds all of these in place.
+  exec { 'runnerd-host':
+    command   => [
+      '/usr/local/bin/ih-github',
+      'runnerd-host',
+      '--settings',
+      $settings_file,
+      '--image-timeout',
+      String($image_timeout),
+    ],
+    unless    => join(
+      [
+        "${ask_systemd} is-active --quiet runnerd.service",
+        "${ask_systemd} is-enabled --quiet runnerd.service",
+      ],
+      ' && '
+    ),
+    # Each step has its line, with its seconds, also in a run that succeeds. As warnings: Puppet prints a notice to
+    # stdout, which cron's `ih-puppet --quiet` drops, and all that was left of a failure would be "returned 1".
+    logoutput => true,
+    loglevel  => warning,
+    # The command has a limit for each of its steps, and says which one ran out. This one is only for a command that
+    # hangs, so it is above all of them: 10770 seconds and the wait for an image, a minute more if dpkg has to end
+    # first, and some to spare.
+    timeout   => $image_timeout + 11100,
+    require   => [
       Package['infrahouse-toolkit'],
-      File['/etc/runnerd/runnerd.json'],
+      File[$settings_file],
       File['/etc/needrestart/conf.d/90-runnerd-host.conf'],
       Exec['runnerd-host-utc'],
       Class['profile::runnerd_host::drain'],
-      Service['runnerd-slot-rules.service'],
     ],
   }
 }

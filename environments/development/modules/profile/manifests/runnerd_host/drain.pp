@@ -8,12 +8,12 @@
 #
 # decided: a marker file, and a drop-in for runnerd.service with ConditionPathExists=! on it. The script creates the
 # marker before it stops runnerd. systemd checks the condition whenever it is about to start the unit, whoever asked and
-# whenever: a Puppet run already under way or a later one, Restart=, a boot. While the marker is there the start is
-# skipped, and `systemctl start` still exits 0, so the Puppet run doesn't fail. What doesn't hold:
+# whenever: `ih-github runnerd-host`, Restart=, a boot, a person. While the marker is there the start is skipped, and
+# `systemctl start` still exits 0. profile::runnerd_host also gives the marker's path to the command, which then leaves
+# the host as it is and exits 0, so the Puppet run changes nothing and doesn't fail. What doesn't hold:
 #
-#   - `ensure => running` alone. Puppet takes `deactivating`, runnerd draining, for stopped and runs `systemctl start`.
-#     Without the marker, systemd keeps that start until the drain ends, and then starts runnerd again.
-#   - A mask. Puppet's provider unmasks a unit each time it enables or starts it.
+#   - The command's own look alone. If the group ends the host right after that look, the command goes on to the start.
+#   - A mask. The command unmasks the unit before it starts it.
 #   - A fact or a file that the catalog reads: a run under way compiled its catalog before the host was terminating.
 #
 # The marker is under /var/lib and not /run, so that it outlives a reboot: a terminating host never comes back.
