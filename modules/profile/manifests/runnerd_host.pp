@@ -138,8 +138,10 @@ class profile::runnerd_host (
       ],
       ' && '
     ),
-    # Each step has its line, with its seconds, also in a run that succeeds.
+    # Each step has its line, with its seconds, also in a run that succeeds. As warnings: Puppet prints a notice to
+    # stdout, which cron's `ih-puppet --quiet` drops, and all that was left of a failure would be "returned 1".
     logoutput => true,
+    loglevel  => warning,
     # The command has a limit for each of its steps, and says which one ran out. This one is only for a command that
     # hangs, so it is above all of them: 10770 seconds and the wait for an image, a minute more if dpkg has to end
     # first, and some to spare.

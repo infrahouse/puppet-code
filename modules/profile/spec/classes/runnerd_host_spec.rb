@@ -234,6 +234,11 @@ describe 'profile::runnerd_host' do
       expect(call[:logoutput]).to be true
     end
 
+    # Cron runs `ih-puppet --quiet`, which drops Puppet's stdout. Puppet prints warnings and errors to stderr.
+    it 'prints that where a run from cron keeps it' do
+      expect(call[:loglevel].to_s).to eq('warning')
+    end
+
     it 'is skipped only if systemd says that runnerd is up, and that its unit is enabled' do
       ask = '/usr/bin/timeout 30 /usr/bin/systemctl'
       expect(call[:unless]).to eq(
