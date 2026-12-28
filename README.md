@@ -135,7 +135,9 @@ make test-puppet
 
 ### Run the Tests
 
-The `runnerd_host` role has two sets of tests. The package's build runs neither.
+The `runnerd_host` role has two sets of tests. The package's build runs neither. The role calls `ih-github runnerd-host`
+to make the host's VMs and to start runnerd: that command's tests are in
+[infrahouse-toolkit](https://github.com/infrahouse/infrahouse-toolkit).
 
 ```bash
 # rspec-puppet, in each module that has specs. Needs Ruby 3.2, as in puppet-agent, and Bundler.
