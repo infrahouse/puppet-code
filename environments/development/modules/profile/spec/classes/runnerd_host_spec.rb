@@ -22,90 +22,163 @@ describe 'profile::runnerd_host' do
 
   it { is_expected.to compile.with_all_deps }
 
-  describe 'the config' do
-    let(:written) { JSON.parse(content_of('/etc/runnerd/runnerd.json')) }
+  describe 'the settings of the command' do
+    let(:settings) { '/etc/runnerd/host.json' }
+    let(:written) { JSON.parse(content_of(settings)) }
 
-    it 'is root\'s, and readable by all: it holds no secret' do
-      is_expected.to contain_file('/etc/runnerd/runnerd.json').with(owner: 'root', group: 'root', mode: '0644')
+    # What Puppet adds to the fact.
+    def puppets_own
+      {
+        'slot_host' => 'runnerd',
+        'runner_prefix' => 'i-0123456789abcdef0',
+        'runnerd_commit' => '57a05bfbfdfde142319d59779e9e8a861e66c764',
+        'terminating_marker' => '/var/lib/runnerd-drain/terminating',
+      }
     end
 
-    it 'holds the fact\'s values' do
-      expect(written).to eq(
-        'org' => 'infrahouse',
-        'host' => 'runnerd',
-        'runner_prefix' => 'i-0123456789abcdef0',
-        'multipass' => '/snap/bin/multipass',
-        'slots' => 3,
-        'cpus' => 2,
-        'memory' => '4G',
-        'cloud_init' => '/root/runnerd/base.yaml',
-        'labels' => ['self-hosted', 'Linux', 'X64', 'installation_id:6f1c0a52', 'noble', 'ci'],
-        'token_command' => [
-          '/usr/local/bin/ih-github', 'runner-app-token',
-          '--app-id', '123456',
-          '--kms-key-arn', 'arn:aws:kms:us-west-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab',
-          '--org', 'infrahouse'
-        ],
-        'reset' => 'snapshot',
+    it 'are root\'s, and readable by all: they hold no secret' do
+      is_expected.to contain_file('/etc/runnerd').with(ensure: 'directory', owner: 'root', group: 'root', mode: '0755')
+      is_expected.to contain_file(settings).with(ensure: 'file', owner: 'root', group: 'root', mode: '0644')
+    end
+
+    it 'are the fact as the host has it, and Puppet\'s four' do
+      expect(written).to eq(runnerd_fact.merge(puppets_own))
+    end
+
+    it 'have the twelve keys that every host needs, and the five of one that makes its slots' do
+      expect(written.keys).to include(
+        'github_org_name', 'github_app_id', 'github_app_kms_key_arn', 'labels', 'slots', 'slot_vcpus',
+        'slot_memory_gb', 'aws_region', 'slot_host', 'runner_prefix', 'runnerd_commit', 'terminating_marker',
+        'slot_disk_gb', 'slot_image_bucket', 'packages', 'apt_repositories', 'prepull_images'
       )
     end
 
-    context 'with another pool\'s fact, whose values would break a document joined from strings' do
+    context 'with the fact of an older module, without the five keys' do
+      let(:runnerd) { runnerd_fact.reject { |key, _| slot_image_fact.key?(key) } }
+
+      it 'don\'t have them either' do
+        expect(written).to eq(runnerd.merge(puppets_own))
+        expect(written.keys & slot_image_fact.keys).to eq([])
+      end
+    end
+
+    # Of a null inside a structured fact, Puppet makes an empty string on a host. The command takes both for a missing
+    # key, and says so.
+    [nil, ''].each do |null|
+      context "with #{null.inspect} for a key" do
+        let(:runnerd) { runnerd_fact.merge('slot_image_bucket' => null, 'slots' => null) }
+
+        it 'pass it on' do
+          expect(written).to eq(runnerd.merge(puppets_own))
+        end
+      end
+    end
+
+    context 'with keys that nobody knows, from a newer module' do
+      let(:runnerd) do
+        runnerd_fact.merge('log_group_name' => 'runnerd', 'nested' => { 'list' => [1, { 'a' => true }] })
+      end
+
+      it 'pass them on' do
+        expect(written).to eq(runnerd.merge(puppets_own))
+      end
+    end
+
+    context 'with a fact that has Puppet\'s own keys' do
+      let(:runnerd) { runnerd_fact.merge(puppets_own.transform_values { 'the fact\'s' }) }
+
+      it 'have Puppet\'s values' do
+        expect(written).to eq(runnerd_fact.merge(puppets_own))
+      end
+    end
+
+    context 'with values that would break a document joined from strings' do
       let(:runnerd) do
         runnerd_fact.merge(
-          'github_org_name' => 'acme", "token_file": "/etc/passwd',
-          'github_app_id' => 7,
-          'github_app_kms_key_arn' => 'arn:aws:kms:eu-west-1:111122223333:alias/runners',
+          'github_org_name' => 'acme", "slots": "7',
           'labels' => ['self-hosted', "a \"quoted\" label\\\n"],
-          'slots' => 6,
-          'slot_vcpus' => 4,
-          'slot_memory_gb' => 16,
         )
       end
-      let(:params) { { slot_host: 'pool' } }
 
-      it 'holds that fact\'s values, and no key more' do
-        expect(written).to eq(
-          'org' => 'acme", "token_file": "/etc/passwd',
-          'host' => 'pool',
-          'runner_prefix' => 'i-0123456789abcdef0',
-          'multipass' => '/snap/bin/multipass',
-          'slots' => 6,
-          'cpus' => 4,
-          'memory' => '16G',
-          'cloud_init' => '/root/runnerd/base.yaml',
-          'labels' => ['self-hosted', "a \"quoted\" label\\\n"],
-          'token_command' => [
-            '/usr/local/bin/ih-github', 'runner-app-token',
-            '--app-id', '7',
-            '--kms-key-arn', 'arn:aws:kms:eu-west-1:111122223333:alias/runners',
-            '--org', 'acme", "token_file": "/etc/passwd'
-          ],
-          'reset' => 'snapshot',
+      it 'have them as they are' do
+        expect(written).to eq(runnerd.merge(puppets_own))
+      end
+    end
+
+    context 'with a slot_host and a runnerd_commit of one\'s own' do
+      let(:params) { { slot_host: 'pool', runnerd_commit: 'fc2ca1f7502582847c373848f38952b5480262a1' } }
+
+      it 'have those' do
+        expect(written).to include(
+          'slot_host' => 'pool', 'runnerd_commit' => 'fc2ca1f7502582847c373848f38952b5480262a1'
         )
       end
     end
+
+    it 'name the marker that the drain makes, and that keeps runnerd down' do
+      marker = written['terminating_marker']
+      expect(content_of('/etc/runnerd/drain.env').lines.last).to eq("TERMINATING_MARKER=\"#{marker}\"\n")
+      drop_in = content_of('/etc/systemd/system/runnerd.service.d/50-runnerd-drain.conf')
+      expect(drop_in.lines.last.chomp).to eq("ConditionPathExists=!#{marker}")
+    end
   end
 
+  ['main', '57a05bf', '57A05BFBFDFDE142319D59779E9E8A861E66C764', "#{'0' * 40}\n"].each do |commit|
+    context "with #{commit.inspect} for runnerd's commit" do
+      let(:params) { { runnerd_commit: commit } }
+
+      it { is_expected.to compile.and_raise_error(%r{parameter 'runnerd_commit' expects a match}) }
+    end
+  end
+
+  # What the drain needs is Puppet's to check. The rest of the fact is the command's, and only the command's: one
+  # mistake never gets two messages.
   describe 'the fact' do
-    runnerd_fact.each_key do |key|
+    drains = ['aws_region', 'asg_name', 'termination_hook_name']
+
+    drains.each do |key|
       context "without #{key}" do
         let(:runnerd) { runnerd_fact.reject { |name, _| name == key } }
 
-        it { is_expected.to compile.and_raise_error(%r{runnerd\.#{key} must be .*, got no such key}) }
+        it { is_expected.to compile.and_raise_error(%r{The fact 'runnerd' is wrong: it has no #{key}(?!;)}) }
       end
 
-      context "with #{key} of a wrong type" do
-        let(:runnerd) { runnerd_fact.merge(key => runnerd_fact[key].is_a?(Integer) ? '3' : 3) }
+      [nil, ''].each do |null|
+        context "with #{null.inspect} for #{key}" do
+          let(:runnerd) { runnerd_fact.merge(key => null) }
 
-        it { is_expected.to compile.and_raise_error(%r{runnerd\.#{key} must be .*, got }) }
+          it { is_expected.to compile.and_raise_error(%r{The fact 'runnerd' is wrong: it has no #{key}(?!;)}) }
+        end
+      end
+
+      context "with a number for #{key}" do
+        let(:runnerd) { runnerd_fact.merge(key => 3) }
+
+        it { is_expected.to compile.and_raise_error(%r{is wrong: #{key} must be a string, got Integer(?!;)}) }
       end
     end
 
     context 'with two wrong keys' do
-      let(:runnerd) { runnerd_fact.merge('slots' => 0, 'labels' => []) }
+      let(:runnerd) { runnerd_fact.merge('asg_name' => ['a'], 'termination_hook_name' => '') }
 
-      it { is_expected.to compile.and_raise_error(%r{runnerd\.labels must be .*; runnerd\.slots must be }) }
+      it 'names both' do
+        is_expected.to compile.and_raise_error(
+          %r{is wrong: asg_name must be a string, got Array\[String\]; it has no termination_hook_name}
+        )
+      end
+    end
+
+    (runnerd_fact.keys - drains).each do |key|
+      [{}, { key => nil }, { key => '' }, { key => { 'wrong' => 'type' } }].each do |instead|
+        context "with #{instead.empty? ? 'no such key' : instead[key].inspect} for #{key}" do
+          let(:runnerd) { runnerd_fact.reject { |name, _| name == key }.merge(instead) }
+
+          it 'leaves that to the command' do
+            is_expected.to compile.with_all_deps
+            is_expected.to contain_exec('runnerd-host')
+          end
+        end
+      end
     end
 
     context 'when there is none' do
@@ -114,10 +187,10 @@ describe 'profile::runnerd_host' do
       it { is_expected.to compile.and_raise_error(%r{The fact 'runnerd' must be a Hash, got Undef}) }
     end
 
-    context 'with a key this class doesn\'t know, from a newer module' do
-      let(:runnerd) { runnerd_fact.merge('log_group_name' => 'runnerd') }
+    context 'when it is no Hash' do
+      let(:runnerd) { 'a string' }
 
-      it { is_expected.to compile.with_all_deps }
+      it { is_expected.to compile.and_raise_error(%r{The fact 'runnerd' must be a Hash, got String}) }
     end
   end
 
@@ -127,26 +200,51 @@ describe 'profile::runnerd_host' do
     it { is_expected.to compile.and_raise_error(%r{The fact 'ec2_metadata' has no instance-id}) }
   end
 
-  describe 'the services' do
-    # Every way a refresh can reach a service: its own `subscribe`, a `notify` of it, or either of a class or a stage
+  describe 'the call of the command' do
+    let(:call) { catalogue.resource('exec', 'runnerd-host') }
+
+    # Every way a refresh can reach a resource: its own `subscribe`, a `notify` of it, or either of a class or a stage
     # that contains it.
-    def refreshes_of(service)
-      held = [service]
+    def refreshes_of(resource)
+      held = [resource]
       held << catalogue.container_of(held.last) while catalogue.container_of(held.last)
       refs = held.map(&:ref)
       # Not Array(): a resource is Enumerable, and Array() would take it apart.
-      notifiers = catalogue.resources.select { |resource| ([resource[:notify]].flatten.map(&:to_s) & refs).any? }
-      (notifiers + held.select { |resource| resource[:subscribe] }).map(&:ref)
+      notifiers = catalogue.resources.select { |other| ([other[:notify]].flatten.map(&:to_s) & refs).any? }
+      (notifiers + held.select { |holder| holder[:subscribe] }).map(&:ref)
     end
 
-    ['runnerd-slot-rules.service', 'runnerd.service'].each do |unit|
-      it "#{unit} is enabled and running" do
-        is_expected.to contain_service(unit).with(ensure: 'running', enable: true)
+    it 'is by its full path, and without a shell' do
+      expect(call[:command]).to eq(
+        [
+          '/usr/local/bin/ih-github', 'runnerd-host', '--settings', '/etc/runnerd/host.json', '--image-timeout', '900'
+        ],
+      )
+      [:provider, :path, :cwd, :environment, :user, :returns, :tries, :onlyif, :creates].each do |other|
+        expect(call[other]).to be_nil, "#{other} is #{call[other].inspect}"
       end
+    end
 
-      it "#{unit} is refreshed by nothing" do
-        expect(refreshes_of(catalogue.resource('service', unit))).to eq([])
-      end
+    it 'has a limit above the longest run of the command' do
+      # The command's page: 11670 s with this --image-timeout, and a minute more if its last step waits for dpkg.
+      expect(call[:timeout]).to be > 11_670 + 60
+    end
+
+    it 'has what the command prints in Puppet\'s log, whatever comes of it' do
+      expect(call[:logoutput]).to be true
+    end
+
+    it 'is skipped only if systemd says that runnerd is up, and that its unit is enabled' do
+      ask = '/usr/bin/timeout 30 /usr/bin/systemctl'
+      expect(call[:unless]).to eq(
+        "#{ask} is-active --quiet runnerd.service && #{ask} is-enabled --quiet runnerd.service",
+      )
+    end
+
+    it 'is refreshed by nothing' do
+      expect(refreshes_of(call)).to eq([])
+      expect(call[:refreshonly]).to be_nil
+      expect(call[:notify]).to be_nil
     end
 
     it 'the check above sees a subscribe and a notify where there is one' do
@@ -158,34 +256,45 @@ describe 'profile::runnerd_host' do
       )
     end
 
-    it 'nothing else in the catalog is about them or about multipassd' do
-      names = %r{multipass|snap |runnerd(-slot-rules)?\.service(?!\.d/)}
-      about = catalogue.resources.select do |resource|
-        ['Service', 'Exec', 'Package'].include?(resource.type) &&
-          [resource.title, *resource.to_hash.values].join(' ').match?(names)
-      end
-      expect(about.map(&:ref)).to contain_exactly('Service[runnerd-slot-rules.service]', 'Service[runnerd.service]')
-    end
-
-    it 'runnerd starts only once everything it starts with is there' do
+    it 'comes only once everything is there that runnerd starts with' do
       [
-        'File[/etc/runnerd/runnerd.json]',
         'Package[infrahouse-toolkit]',
-        'Service[runnerd-slot-rules.service]',
+        'File[/etc/runnerd/host.json]',
         'File[/etc/systemd/system/runnerd.service.d/50-runnerd-drain.conf]',
         'Exec[runnerd-drain-daemon-reload]',
         'Service[runnerd-drain.service]',
         'File[/etc/needrestart/conf.d/90-runnerd-host.conf]',
         'Exec[runnerd-host-utc]',
-      ].each { |before| is_expected.to contain_service('runnerd.service').that_requires(before) }
+      ].each { |before| is_expected.to contain_exec('runnerd-host').that_requires(before) }
     end
 
-    it 'leaves what the image has to the image' do
+    it 'nothing else in the catalog is about Multipass, runnerd\'s unit, the rules\' unit or the slots' do
+      names = %r{multipass|snap |nft|runnerd(-slot-rules)?\.service(?!\.d/)|runnerd-\d}
+      about = catalogue.resources.select do |resource|
+        ['Service', 'Exec', 'Package'].include?(resource.type) &&
+          [resource.title, *resource.to_hash.values].join(' ').match?(names)
+      end
+      expect(about.map(&:ref)).to eq(['Exec[runnerd-host]'])
+    end
+
+    it 'has no service resource beside it for what the command starts' do
+      ['runnerd.service', 'runnerd', 'runnerd-slot-rules.service', 'runnerd-slot-rules',
+       'snap.multipass.multipassd.service', 'snap.multipass.multipassd'].each do |unit|
+        is_expected.not_to contain_service(unit)
+      end
+    end
+
+    it 'leaves the files of the command to the command' do
       [
+        '/etc/runnerd/runnerd.json',
+        '/etc/runnerd/image.json',
+        '/etc/runnerd/slots.nft',
         '/etc/systemd/system/runnerd.service',
         '/etc/systemd/system/runnerd-slot-rules.service',
         '/usr/local/sbin/runnerd-slot-rules',
         '/root/runnerd',
+        '/var/lib/runnerd-host',
+        '/var/lib/runnerd-host.start',
       ].each { |path| is_expected.not_to contain_file(path) }
     end
   end

@@ -66,6 +66,29 @@ def runnerd_fact
     'termination_hook_name' => 'drain',
     'asg_name' => 'actions-runner-runnerd-AbC123',
     'aws_region' => 'us-west-1',
+  }.merge(slot_image_fact)
+end
+
+# The keys of the `runnerd` fact that only a host that makes its slots needs. A module older than them doesn't pass
+# them.
+#
+# @return [Hash] The keys and their values.
+def slot_image_fact
+  {
+    'slot_disk_gb' => 30,
+    'slot_image_bucket' => 'example-pool-runnerd',
+    'packages' => ['golang', 'skeema'],
+    'apt_repositories' => [
+      {
+        'name' => 'example',
+        'url' => 'https://apt.example.com',
+        'suite' => 'noble',
+        'components' => ['main'],
+        'key_url' => 'https://apt.example.com/key.asc',
+        'key_fingerprint' => '0123456789ABCDEF0123456789ABCDEF01234567',
+      },
+    ],
+    'prepull_images' => ['postgres:18'],
   }
 end
 

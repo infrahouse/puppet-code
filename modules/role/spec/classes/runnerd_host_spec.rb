@@ -21,7 +21,7 @@ describe 'role::runnerd_host' do
       it 'uses the environment\'s own copy of the profile' do
         copies = [directory, root].map { |parent| File.join(parent, 'modules/profile/manifests/runnerd_host.pp') }
         copy = copies.find { |path| File.exist?(path) }
-        file = catalogue.resource('file', '/etc/runnerd/runnerd.json').file
+        file = catalogue.resource('file', '/etc/runnerd/host.json').file
         expect(File.realpath(file)).to eq(File.realpath(copy))
       end
 
@@ -30,9 +30,9 @@ describe 'role::runnerd_host' do
         is_expected.to contain_class('profile::runnerd_host')
       end
 
-      it 'names the slots as the image does' do
-        config = JSON.parse(catalogue.resource('file', '/etc/runnerd/runnerd.json')[:content])
-        expect(config).to include('host' => 'runnerd', 'runner_prefix' => 'i-0123456789abcdef0')
+      it 'gives the command the slots\' name that an image with slots has' do
+        settings = JSON.parse(catalogue.resource('file', '/etc/runnerd/host.json')[:content])
+        expect(settings).to include('slot_host' => 'runnerd', 'runner_prefix' => 'i-0123456789abcdef0')
       end
 
       it 'keeps ssm-user\'s sudo, the only way in' do
