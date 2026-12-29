@@ -82,9 +82,9 @@ packages, InfraHouse toolkit, Puppet apply wrapper, swap, accounts, and sudo.
 `cloudwatch_log_group` in the role's fact. All of them ship logs, and all but `runnerd_host` publish metrics too.
 
 A `runnerd_host` ships the bootstrap's output, syslog with runnerd's lines, `auth.log`, `dpkg.log` and the agent's own
-log. The agent runs before the role makes the host's VMs, so a host that fails there leaves its reasons in the log group.
-The header of `profile::runnerd_host::cloudwatch_agent` has the streams' names, what the host's role must be allowed, and
-which failures don't get into the group.
+log. The agent runs before the role makes the host's VMs, so a host that fails there leaves its reasons in the log
+group. The header of `profile::runnerd_host::cloudwatch_agent` has the streams' names, what the host's role must be
+allowed, and which failures don't get into the group.
 
 ### Environment-Specific Overrides
 
@@ -150,8 +150,9 @@ The `runnerd_host` role has two sets of tests. The package's build runs neither.
 to make the host's VMs and to start runnerd: that command's tests are in
 [infrahouse-toolkit](https://github.com/infrahouse/infrahouse-toolkit).
 
-The specs also hold each role's CloudWatch agent config to a digest: a change of it restarts the agent on every host of
-that role.
+A change of a role's CloudWatch agent config restarts the agent on every host of that role. The specs hold the configs
+of `github_runner`, `jumphost`, `openvpn_server` and `terraformer` to a digest, and compare the one of `runnerd_host`
+as parsed JSON.
 
 ```bash
 # rspec-puppet, in each module that has specs. Needs Ruby 3.2, as in puppet-agent, and Bundler.

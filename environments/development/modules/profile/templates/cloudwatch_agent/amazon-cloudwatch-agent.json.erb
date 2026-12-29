@@ -10,7 +10,8 @@
     - common_procstat: process patterns every service monitors
     - aggregation_dimensions: dimensions to aggregate every metric on
 
-  Metrics are common to all services (CPU, memory, disk, etc.).
+  Metrics (CPU, memory, disk, etc.) are common to all services that publish any:
+  one with @cloudwatch_namespace false ships logs only.
   The only service-specific metrics are procstat patterns.
   If service-specific metrics are needed in the future, add extra_metrics parameter.
 
@@ -32,7 +33,8 @@
   section is there only with a namespace.
 
   A change of what this renders restarts the agent on every host of the roles that
-  use it. The specs hold each role's config to its digest.
+  use it. The specs hold the configs of github_runner, jumphost, openvpn_server and
+  terraformer to a digest, and compare the one of runnerd_host as parsed JSON.
 -%>
 {
   "agent": {

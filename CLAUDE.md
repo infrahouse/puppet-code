@@ -102,9 +102,10 @@ No Makefile target may be named `test` or `check`: debhelper would run it in the
 These classes, their files, templates and specs are the same in the three profile trees (`modules/profile` and the
 development and sandbox environments' `modules/profile`). Change them together.
 
-The specs hold the CloudWatch agent's config of each role that uses `profile::cloudwatch_agent` to a digest: when a
-rendered config changes, the agent restarts on every host of that role once the package arrives. A digest is changed
-only when that is what the change is for.
+When the rendered config of the CloudWatch agent changes, the agent restarts on every host of that role once the package
+arrives. The specs hold the configs of `github_runner`, `jumphost`, `openvpn_server` and `terraformer` to a digest, byte
+for byte: a digest is changed only when that is what the change is for. The one of `runnerd_host` they compare as parsed
+JSON, so a change of its white space alone passes there, and restarts the agent all the same.
 
 ### Building Packages
 
