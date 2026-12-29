@@ -54,8 +54,10 @@ module AgentStandIns
     called
   end
 
-  # @param limits [Hash] The script's limits in place of its own, in seconds.
-  def set_up(limits)
+  # @param limits [Hash] The script's limits in place of its own, in seconds. The script counts the clock's whole
+  #   seconds, so a limit is up to a second shorter than it says: 2 is for an example that waits it out, and one that
+  #   has to get something done needs 3 or more.
+  def set_up(limits = {})
     script = moved(File.read(SCRIPT))
     limits.each { |name, seconds| script.sub!(%r{(?<=^readonly #{name}=)\d+$}, seconds.to_s) || raise(name) }
     write(UP, script, 0o755)
@@ -113,7 +115,7 @@ describe 'profile::runnerd_host' do
   let(:facts) { runnerd_host_facts(runnerd_fact) }
   let(:root) { Dir.mktmpdir('cloudwatch-agent') }
 
-  before(:each) { set_up('apply_limit' => 1) }
+  before(:each) { set_up }
   after(:each) { FileUtils.remove_entry(root) }
 
   # The refs of the resources that the runs have.
@@ -159,8 +161,12 @@ describe 'profile::runnerd_host' do
 
   # One `puppet apply`.
   #
+  # Puppet gives the directories that it makes for itself to root if it takes itself for root, and the spec helper has
+  # it do so. These runs are real, and the user may be any.
+  #
   # @return [Array] Its detailed exit code, and the stand-ins that it called.
   def run
+    allow(Puppet.features).to receive(:root?).and_return(Process.uid.zero?)
     catalog = Puppet::Resource::Catalog.new('host', Puppet::Node::Environment.create(:runs, []))
     resources = part.to_h { |ref| [ref, resource(ref)] }
     edges.each do |from, to, refreshes|
@@ -200,6 +206,7 @@ describe 'profile::runnerd_host' do
     end
 
     it 'fails every run whose agent doesn\'t stay up, before the call, until it does' do
+      set_up('apply_limit' => 2)
       state('ends', true)
       expect(run).to eq([6, ['reload', 'configure', 'start']])
       expect(run).to eq([6, ['start']])
@@ -276,12 +283,13 @@ describe 'cloudwatch-agent-up' do
   include AgentStandIns
 
   let(:root) { Dir.mktmpdir('cloudwatch-agent-up') }
+  let(:limits) { {} }
 
   # A host whose agent runs with its config.
   before(:each) do
     skip 'needs timeout, of GNU coreutils' unless system('command -v timeout > /dev/null')
 
-    set_up('check_limit' => 2, 'apply_limit' => 2, 'why_limit' => 1)
+    set_up(limits)
     write(AgentStandIns::CONFIG, '{}')
     write(AgentStandIns::TAKEN, '{}')
     write("#{AgentStandIns::DROP_INS}/must-run.conf", moved("[Service]\nExecStartPre=-#{AgentStandIns::UP} record\n"))
@@ -334,6 +342,11 @@ describe 'cloudwatch-agent-up' do
       end
     end
 
+    it 'takes an answer that is slow but comes in time' do
+      stand_in('/bin/ps', "sleep 1\necho 60 amazon-cloudwat")
+      expect(up('check').first).to eq(0)
+    end
+
     it 'says no for an agent that wasn\'t restarted for a drop-in that systemd has read' do
       write("#{AgentStandIns::DROP_INS}/new.conf", "[Service]\n")
       Open3.capture2e("#{root}/bin/systemctl", 'daemon-reload')
@@ -348,25 +361,30 @@ describe 'cloudwatch-agent-up' do
       expect(calls).to eq([])
     end
 
-    {
-      'the agent refuses the config' => ['refuse', "E! the reason\nThe agent didn't take /etc/aws/", 2],
-      'systemd doesn\'t read its units' => ['reload-fails', 'systemd didn\'t read its units again', 1],
-      'the agent can\'t be restarted' => ['restart-fails', 'The agent didn\'t restart', 3],
-      'the agent ends' => ['ends', 'The agent doesn\'t stay up', 3],
-    }.each do |what, (name, reason, steps)|
-      it "fails, and says why, if #{what}" do
-        write(AgentStandIns::CONFIG, '{"a": 1}')
-        state(name, true)
-        status, output, = up('apply')
-        expect(status).to eq(1)
-        expect(output.gsub(root, '')).to match(%r{\A#{reason}.*\. The end of the journal of .*:\nthe journal\n\z})
-        expect(calls).to eq(['reload', 'configure', 'restart'].first(steps))
+    context 'when it fails' do
+      let(:limits) { { 'apply_limit' => 3 } }
+
+      {
+        'the agent refuses the config' => ['refuse', "E! the reason\nThe agent didn't take /etc/aws/", 2],
+        'systemd doesn\'t read its units' => ['reload-fails', 'systemd didn\'t read its units again', 1],
+        'the agent can\'t be restarted' => ['restart-fails', 'The agent didn\'t restart', 3],
+        'the agent ends' => ['ends', 'The agent doesn\'t stay up', 3],
+      }.each do |what, (name, reason, steps)|
+        it "says why, if #{what}" do
+          write(AgentStandIns::CONFIG, '{"a": 1}')
+          state(name, true)
+          status, output, = up('apply')
+          expect(status).to eq(1)
+          expect(output.gsub(root, '')).to match(%r{\A#{reason}.*\. The end of the journal of .*:\nthe journal\n\z})
+          expect(calls).to eq(['reload', 'configure', 'restart'].first(steps))
+        end
       end
     end
   end
 
-  # systemd that is slow, or that doesn't answer and ignores a SIGTERM too: the launch hook's time goes on.
+  # One that ignores a SIGTERM too: the launch hook's time goes on.
   describe 'with a command that doesn\'t come back' do
+    let(:limits) { { 'check_limit' => 2, 'apply_limit' => 2, 'why_limit' => 1 } }
     let(:stuck) { "trap '' TERM\nsleep 20 & wait\nsleep 20" }
 
     # At most: the limit and a second until the SIGKILL, for apply the same again for the journal, and one to spare.
@@ -380,11 +398,6 @@ describe 'cloudwatch-agent-up' do
           expect(seconds).to be < most
         end
       end
-    end
-
-    it 'takes an answer that is slow but comes in time' do
-      stand_in('/bin/ps', "sleep 1\necho 60 amazon-cloudwat")
-      expect(up('check').first).to eq(0)
     end
 
     it 'has limits of its own that make 10 seconds for check and 40 for apply' do
