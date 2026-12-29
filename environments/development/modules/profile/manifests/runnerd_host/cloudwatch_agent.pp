@@ -52,8 +52,10 @@
 # The agent never restarts runnerd, the rules' unit or multipassd, nor calls the command again: `before` only orders,
 # and a change of its config or its unit refreshes the agent alone. On a host that serves already, the call is skipped.
 #
-# A JOB CAN WRITE HERE. runnerd copies the runner's output to the journal from a file that the job can write to: a line
-# that begins with `[<slot>]` proves nothing about what a runner did.
+# A JOB CAN WRITE HERE, any text and in any amount. runnerd copies the runner's output to the journal from a file that
+# the job can write to: a line that begins with `[<slot>]` proves nothing about what a runner did. journald's rate limit
+# doesn't hold these lines back, because journald passes a line on to syslog before it counts it. What bounds them is
+# the host's free disk, which syslog fills.
 #
 # @param cloudwatch_log_group
 #   The log group's name.
