@@ -82,9 +82,9 @@ packages, InfraHouse toolkit, Puppet apply wrapper, swap, accounts, and sudo.
 `cloudwatch_log_group` in the role's fact. All of them ship logs, and all but `runnerd_host` publish metrics too.
 
 A `runnerd_host` ships the bootstrap's output, syslog with runnerd's lines, `auth.log`, `dpkg.log` and the agent's own
-log. The agent runs before the role makes the host's VMs, so a host that never gets ready leaves its reasons in the log
-group. The header of `profile::runnerd_host::cloudwatch_agent` has the streams' names and what the host's role must be
-allowed.
+log. The agent runs before the role makes the host's VMs, so a host that fails there leaves its reasons in the log group.
+The header of `profile::runnerd_host::cloudwatch_agent` has the streams' names, what the host's role must be allowed, and
+which failures don't get into the group.
 
 ### Environment-Specific Overrides
 

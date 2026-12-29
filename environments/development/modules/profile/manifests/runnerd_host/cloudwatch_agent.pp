@@ -25,6 +25,10 @@
 #   <instance ID>/system/packages    /var/log/dpkg.log
 #   <instance ID>/cloudwatch/agent   the agent's own log
 #
+# What isn't in the group: a start that fails before the agent runs, in cloud-init's packages, in a catalog that doesn't
+# compile, or in the agent's own install. And Puppet prints the lines of `ih-github runnerd-host` only when that ends:
+# of a call that still works when the launch hook ends the host, the group has what syslog has.
+#
 # What the host's role must be allowed:
 #
 #   logs:CreateLogStream and logs:PutLogEvents, on that log group's streams
@@ -32,10 +36,10 @@
 # And nothing else, so the agent's config has no metrics, no retention and no dimension that the agent reads from EC2's
 # tags. The module's role refuses the calls that any of them makes.
 #
-# decided: the files beside the bootstrap's output and syslog. auth.log has the logins and sudo, the only record of who
-# did what in an SSM session, and syslog leaves them out. dpkg.log has the version of every package, and when it came.
-# The agent's own log says what the agent couldn't read or send. Not kern.log: syslog has the same lines. Not the audit
-# log: the host has no auditd.
+# decided: the files beside the bootstrap's output and syslog. auth.log has what an SSM session ran with sudo, and every
+# change of a user, which syslog leaves out. dpkg.log has the version of every package, and when it came. The agent's
+# own log says what the agent couldn't read or send. Not kern.log: syslog has the same lines. Not the audit log: the
+# host has no auditd.
 #
 # decided: the streams' names. Each begins with the instance's ID, and the four files that other roles ship too have the
 # same names there. `auth/ssh` is one of them, though a host takes no SSH.

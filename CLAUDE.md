@@ -223,5 +223,5 @@ Key technical profiles:
 - `runnerd_host/*`: the drain on the Auto Scaling group's termination, and the release repository's one source
 - `runnerd_host::cloudwatch_agent`: ships the host's logs, the bootstrap's output and syslog among them, to its pool's
   CloudWatch log group, and no metric. The `runnerd` fact turns it on, with the log group in `cloudwatch_log_group`. The
-  agent runs before the call to `ih-github runnerd-host`, so a host that never gets ready leaves its reasons in the
-  group. Its header is the contract with terraform-aws-actions-runner
+  agent runs before the call to `ih-github runnerd-host`, so a host whose call fails leaves its reasons in the group.
+  Its header is the contract with terraform-aws-actions-runner, and names the failures that don't get there
