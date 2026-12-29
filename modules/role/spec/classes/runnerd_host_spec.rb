@@ -30,6 +30,28 @@ describe 'role::runnerd_host' do
         is_expected.to contain_class('profile::runnerd_host')
       end
 
+      it 'ships the logs, by the environment\'s own copy of the agent\'s class' do
+        copies = [directory, root].map { |parent| File.join(parent, 'modules/profile/manifests/cloudwatch_agent.pp') }
+        agent_config = catalogue.resource('file', '/etc/aws/amazon-cloudwatch-agent.json')
+        expect(File.realpath(agent_config.file)).to eq(File.realpath(copies.find { |path| File.exist?(path) }))
+        expect(JSON.parse(agent_config[:content]).keys).to eq(['agent', 'logs'])
+      end
+
+      # As a module of the 8.0.x passes it.
+      context 'without a log group in the fact' do
+        let(:facts) do
+          runnerd = runnerd_fact.reject { |key, _| key == 'cloudwatch_log_group' }
+          runnerd_host_facts(runnerd, environment: environment)
+        end
+
+        it { is_expected.to compile.with_all_deps }
+
+        it 'has no agent' do
+          is_expected.not_to contain_class('profile::cloudwatch_agent')
+          is_expected.not_to contain_package('amazon-cloudwatch-agent')
+        end
+      end
+
       it 'gives the command the slots\' name that an image with slots has' do
         settings = JSON.parse(catalogue.resource('file', '/etc/runnerd/host.json')[:content])
         expect(settings).to include('slot_host' => 'runnerd', 'runner_prefix' => 'i-0123456789abcdef0')
