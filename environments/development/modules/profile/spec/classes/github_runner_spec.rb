@@ -9,27 +9,6 @@ describe 'profile::github_runner' do
   let(:params) { { url: 'https://github.com/infrahouse', org: 'infrahouse' } }
   let(:facts) { github_runner_facts(github_runner) }
 
-  # The refs of the resources that a class declares.
-  def resources_of(class_ref)
-    catalogue.resources.select { |resource| catalogue.container_of(resource)&.ref == class_ref }.map(&:ref)
-  end
-
-  # The refs of everything that a change of these resources refreshes, in the end: by a `notify` or a `subscribe`, of
-  # the resource itself or of a class that contains it, and by what that refreshes in turn.
-  def refreshed_by(refs)
-    graph = catalogue.to_ral.relationship_graph
-    queue = graph.vertices.select { |vertex| refs.include?(vertex.ref) }
-    refreshed = []
-    until queue.empty?
-      edges = graph.adjacent(queue.shift, type: :edges).select { |edge| edge.callback == :refresh }
-      new = edges.map(&:target) - refreshed
-      refreshed += new
-      queue += new
-    end
-    # A whit stands for a class's start or end in the graph.
-    refreshed.map(&:ref).grep_v(%r{\AWhit\[})
-  end
-
   describe 'a host that no log group is passed to' do
     {
       'without the fact' => nil,
@@ -60,6 +39,13 @@ describe 'profile::github_runner' do
     it 'has the agent, running' do
       is_expected.to contain_package('amazon-cloudwatch-agent').with(ensure: 'installed')
       is_expected.to contain_service('amazon-cloudwatch-agent').with(ensure: 'running', enable: true)
+    end
+
+    it 'has the agent\'s config as it was, byte for byte' do
+      expect(agent_config_digest).to eq('d43fc8c5cb8ceae9597bf8bc4140ed70fcf6bbe5b82a2f3e95bff1eb9007fc12'), <<~WHY
+        The rendered config changed: when this package arrives, the agent restarts on every runner host. If that is what
+        the change is for, put the new digest here: #{agent_config_digest}
+      WHY
     end
 
     it 'publishes in the default namespace' do

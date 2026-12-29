@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require 'digest'
+
 # The facts that a host of any role has. facterdb, at the version the Gemfile pins, has none for Ubuntu 24.04.
 #
 # @param role [String] The host's Puppet role: the name of its file in Hiera.
@@ -66,6 +68,7 @@ def runnerd_fact
     'termination_hook_name' => 'drain',
     'asg_name' => 'actions-runner-runnerd-AbC123',
     'aws_region' => 'us-west-1',
+    'cloudwatch_log_group' => '/runnerd/actions-runner-runnerd-AbC123',
   }.merge(slot_image_fact)
 end
 
@@ -109,6 +112,40 @@ def github_runner_facts(github_runner = nil, environment: 'production')
       'github_runner' => github_runner,
     }.compact,
   )
+end
+
+# The refs of the resources that a class declares.
+#
+# @param class_ref [String] The class, as `Class[Profile::Base]`.
+# @return [Array<String>] The refs.
+def resources_of(class_ref)
+  catalogue.resources.select { |resource| catalogue.container_of(resource)&.ref == class_ref }.map(&:ref)
+end
+
+# The refs of everything that a change of these resources refreshes, in the end: by a `notify` or a `subscribe`, of the
+# resource itself or of a class that contains it, and by what that refreshes in turn.
+#
+# @param refs [Array<String>] The refs of the resources that change.
+# @return [Array<String>] The refs of what is refreshed.
+def refreshed_by(refs)
+  graph = catalogue.to_ral.relationship_graph
+  queue = graph.vertices.select { |vertex| refs.include?(vertex.ref) }
+  refreshed = []
+  until queue.empty?
+    edges = graph.adjacent(queue.shift, type: :edges).select { |edge| edge.callback == :refresh }
+    new = edges.map(&:target) - refreshed
+    refreshed += new
+    queue += new
+  end
+  # A whit stands for a class's start or end in the graph.
+  refreshed.map(&:ref).grep_v(%r{\AWhit\[})
+end
+
+# The SHA-256 of the CloudWatch agent's config, as the catalog renders it.
+#
+# @return [String] The digest, in hex.
+def agent_config_digest
+  Digest::SHA256.hexdigest(catalogue.resource('file', '/etc/aws/amazon-cloudwatch-agent.json')[:content])
 end
 
 # The service provider a host has. Puppet picks one by what runs as process 1, so where the specs run without systemd

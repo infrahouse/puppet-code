@@ -4,7 +4,8 @@
 # - CloudWatch agent package, user, and service
 # - Systemd drop-in for supplementary groups (adm group for log access)
 # - Monitoring script
-# - Common logs and metrics configuration
+# - Common logs and metrics configuration. A role whose hosts may publish no
+#   metric gets a config with logs only: see cloudwatch_namespace.
 #
 # Service-specific classes should include this class and pass their
 # extra_logs and extra_procstat parameters for service-specific collection.
@@ -13,7 +14,11 @@
 # that use this class, so a parameter's default leaves the config as it is.
 #
 # @param cloudwatch_log_group CloudWatch log group name (required)
-# @param cloudwatch_namespace CloudWatch metrics namespace (required)
+# @param cloudwatch_namespace CloudWatch metrics namespace (required). false: the
+#   config has no metrics section, and the agent publishes none.
+# @param aws_region Region that the agent sends to. undef: the config names none,
+#   and the agent takes the instance's own.
+# @param common_logs Array of log configs that every service ships [{path, stream}]
 # @param extra_logs Array of service-specific log configs [{path, stream}]
 # @param extra_procstat Array of additional process patterns to monitor
 # @param common_procstat Array of process patterns that every service monitors.
@@ -28,7 +33,16 @@
 #
 class profile::cloudwatch_agent (
   String $cloudwatch_log_group,
-  String $cloudwatch_namespace,
+  Variant[String, Boolean[false]] $cloudwatch_namespace,
+  Optional[String[1]] $aws_region = undef,
+  Array  $common_logs           = [
+    { 'path' => '/var/log/audit/audit.log', 'stream' => 'audit/security' },
+    { 'path' => '/var/log/auth.log', 'stream' => 'auth/ssh' },
+    { 'path' => '/var/log/syslog', 'stream' => 'system/syslog' },
+    { 'path' => '/var/log/kern.log', 'stream' => 'system/kernel' },
+    { 'path' => '/var/log/dpkg.log', 'stream' => 'system/packages' },
+    { 'path' => '/opt/aws/amazon-cloudwatch-agent/logs/amazon-cloudwatch-agent.log', 'stream' => 'cloudwatch/agent' },
+  ],
   Array  $extra_logs            = [],
   Array  $extra_procstat        = [],
   Array  $common_procstat       = ['auditd'],
@@ -37,16 +51,6 @@ class profile::cloudwatch_agent (
   String $config_file           = '/etc/aws/amazon-cloudwatch-agent.json',
   Array[Array[String[1]]] $aggregation_dimensions = [],
 ) {
-
-  # Common logs collected by all services
-  $common_logs = [
-    { 'path' => '/var/log/audit/audit.log', 'stream' => 'audit/security' },
-    { 'path' => '/var/log/auth.log', 'stream' => 'auth/ssh' },
-    { 'path' => '/var/log/syslog', 'stream' => 'system/syslog' },
-    { 'path' => '/var/log/kern.log', 'stream' => 'system/kernel' },
-    { 'path' => '/var/log/dpkg.log', 'stream' => 'system/packages' },
-    { 'path' => '/opt/aws/amazon-cloudwatch-agent/logs/amazon-cloudwatch-agent.log', 'stream' => 'cloudwatch/agent' },
-  ]
 
   # Merge common + service-specific
   $all_logs = $common_logs + $extra_logs
