@@ -111,6 +111,7 @@ end
       is_expected.to contain_exec('configure-cloudwatch-agent').with(refreshonly: true, unless: nil, loglevel: nil)
       is_expected.not_to contain_exec('cloudwatch-agent-up')
       is_expected.not_to contain_file('/usr/local/bin/cloudwatch-agent-up')
+      is_expected.not_to contain_file('/etc/systemd/system/amazon-cloudwatch-agent.service.d/must-run.conf')
       expect(refreshed_by(['Package[amazon-cloudwatch-agent]'])).to eq([])
     end
 

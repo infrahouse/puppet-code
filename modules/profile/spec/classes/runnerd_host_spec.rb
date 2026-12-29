@@ -453,7 +453,8 @@ describe 'profile::runnerd_host' do
         'its unit\'s drop-in' => ['File[/etc/systemd/system/amazon-cloudwatch-agent.service.d/groups.conf]',
                                   ['Exec[systemctl-daemon-reload-cloudwatch]']],
         'its package' => ['Package[amazon-cloudwatch-agent]', []],
-        'a config that was refused before' => ['Exec[configure-cloudwatch-agent]', []],
+        'its unit\'s other drop-in' => ['File[/etc/systemd/system/amazon-cloudwatch-agent.service.d/must-run.conf]',
+                                        ['Exec[systemctl-daemon-reload-cloudwatch]']],
       }.each do |what, (changed, on_the_way)|
         it "restart the agent, and nothing else, for a change of #{what}" do
           expect(agent).to include(changed)

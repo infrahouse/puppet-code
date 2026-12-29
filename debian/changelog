@@ -1,3 +1,9 @@
+puppet-code (0.1.0-1build365) noble; urgency=medium
+
+  * commit event. see changes history in git log
+
+ -- root <packager@infrahouse.com>  Tue, 29 Dec 2026 19:39:17 +0000
+
 puppet-code (0.1.0-1build364) noble; urgency=medium
 
   * commit event. see changes history in git log
