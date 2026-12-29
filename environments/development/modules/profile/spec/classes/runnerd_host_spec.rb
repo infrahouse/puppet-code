@@ -468,6 +468,21 @@ describe 'profile::runnerd_host' do
         )
       end
 
+      # They go into the config as they are, between quotes.
+      {
+        'a quote in the log group' => ['cloudwatch_log_group', '/runnerd/a"b'],
+        'a backslash in the log group' => ['cloudwatch_log_group', '/runnerd/a\\b'],
+        'a newline after the log group' => ['cloudwatch_log_group', "/runnerd/a\n"],
+        'a quote in the region' => ['aws_region', 'us-west-1"'],
+        'a newline after the region' => ['aws_region', "us-west-1\n"],
+      }.each do |what, (key, value)|
+        context "and #{what}" do
+          let(:runnerd) { runnerd_fact.merge(key => value) }
+
+          it { is_expected.to compile.and_raise_error(%r{parameter '#{key}' expects a match for Pattern}) }
+        end
+      end
+
       it 'would show in the check above, if they did' do
         expect(refreshed_by(['File[/etc/runnerd/drain.env]'])).to eq(['Service[runnerd-drain.service]'])
       end

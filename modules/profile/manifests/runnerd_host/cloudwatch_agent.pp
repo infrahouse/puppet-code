@@ -15,6 +15,8 @@
 #                          no agent. The module creates the group, before the first host.
 #   aws_region             The log group's region.
 #
+# Both go into the agent's config as they are, so a value that no log group or region can have fails the run.
+#
 # The log streams, all in that log group:
 #
 #   <instance ID>/bootstrap/output   /var/log/cloud-init-output.log: the bootstrap's output, with Puppet's, and through
@@ -64,8 +66,8 @@
 # @param aws_region
 #   The log group's region. The agent is told, and doesn't have to ask the instance metadata for it.
 class profile::runnerd_host::cloudwatch_agent (
-  String[1] $cloudwatch_log_group,
-  String[1] $aws_region,
+  Pattern[/\A[-\w.\/#]{1,512}\z/] $cloudwatch_log_group,
+  Pattern[/\A[a-z0-9-]+\z/] $aws_region,
 ) {
 
   class { 'profile::cloudwatch_agent':

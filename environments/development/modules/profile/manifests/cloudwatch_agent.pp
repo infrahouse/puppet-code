@@ -39,7 +39,7 @@
 class profile::cloudwatch_agent (
   String $cloudwatch_log_group,
   Variant[String, Boolean[false]] $cloudwatch_namespace,
-  Optional[String[1]] $aws_region = undef,
+  Optional[Pattern[/\A[a-z0-9-]+\z/]] $aws_region = undef,
   Boolean $must_run             = false,
   Array  $common_logs           = [
     { 'path' => '/var/log/audit/audit.log', 'stream' => 'audit/security' },
