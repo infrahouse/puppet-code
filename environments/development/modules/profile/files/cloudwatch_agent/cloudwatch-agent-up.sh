@@ -44,7 +44,8 @@ ask() {
   ((left > 0)) && timeout --kill-after=1 "$left" "$@"
 }
 
-# Whether the agent was started with what is there now, and systemd has read the drop-ins. Sets `pid`.
+# Whether the agent was started with what is there now, and would be again: it has taken the config, and systemd has
+# read the drop-ins. Sets `pid`.
 is_current() {
   local key value reload=yes
   pid=0
@@ -54,7 +55,8 @@ is_current() {
       NeedDaemonReload) reload=$value ;;
     esac
   done < <(ask systemctl show "$unit" --property=MainPID,NeedDaemonReload)
-  [[ $reload == no ]] && cat "$config" "$drop_ins"/*.conf | cmp --silent - "$started_with"
+  [[ $reload == no ]] && cmp --silent "$config" "$taken" &&
+    cat "$config" "$drop_ins"/*.conf | cmp --silent - "$started_with"
 }
 
 # Whether the process of `pid` is the agent, and has run for a while.

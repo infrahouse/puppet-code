@@ -323,6 +323,7 @@ describe 'cloudwatch-agent-up' do
       'the program that translates the config' => ->(host) { host.stand_in('/bin/ps', 'echo 60 start-amazon-cl') },
       'no answer from systemd' => ->(host) { host.stand_in('/bin/systemctl', 'exit 1') },
       'an agent that was started with another config' => ->(host) { host.write(AgentStandIns::CONFIG, '{"a": 1}') },
+      'an agent that has another config for its next start' => ->(host) { host.write(AgentStandIns::TAKEN, '{}{}') },
       'an agent whose start nobody noted' => ->(host) { host.write('/run/cloudwatch-agent-started-with', '') },
       'a drop-in that systemd hasn\'t read' => ->(host) { host.write("#{AgentStandIns::DROP_INS}/n.conf", '') },
     }.each do |what, change|
