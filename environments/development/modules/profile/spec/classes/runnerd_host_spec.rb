@@ -440,14 +440,28 @@ describe 'profile::runnerd_host' do
 
       it 'are read by the agent before the command is called' do
         ['Package[amazon-cloudwatch-agent]', 'File[/etc/aws/amazon-cloudwatch-agent.json]',
-         'Exec[configure-cloudwatch-agent]', 'Service[amazon-cloudwatch-agent]'].each do |before|
+         'Exec[configure-cloudwatch-agent]', 'Service[amazon-cloudwatch-agent]',
+         'Exec[cloudwatch-agent-up]'].each do |before|
           is_expected.to contain_exec('runnerd-host').that_requires(before)
         end
       end
 
+      # Each by itself: a check that starts from all of them passes as long as one still restarts the agent.
       # refreshed_by() sees what the catalog's graph has, so also what a class or a stage passes on.
-      it 'restart nothing but the agent when its config, its package or its unit changes' do
-        expect(agent).to include('Package[amazon-cloudwatch-agent]', 'File[/etc/aws/amazon-cloudwatch-agent.json]')
+      {
+        'its config' => ['File[/etc/aws/amazon-cloudwatch-agent.json]', ['Exec[configure-cloudwatch-agent]']],
+        'its unit\'s drop-in' => ['File[/etc/systemd/system/amazon-cloudwatch-agent.service.d/groups.conf]',
+                                  ['Exec[systemctl-daemon-reload-cloudwatch]']],
+        'its package' => ['Package[amazon-cloudwatch-agent]', []],
+        'a config that was refused before' => ['Exec[configure-cloudwatch-agent]', []],
+      }.each do |what, (changed, on_the_way)|
+        it "restart the agent, and nothing else, for a change of #{what}" do
+          expect(agent).to include(changed)
+          expect(refreshed_by([changed])).to match_array(on_the_way + ['Service[amazon-cloudwatch-agent]'])
+        end
+      end
+
+      it 'restart nothing else, whatever of the agent changes' do
         expect(refreshed_by(agent)).to contain_exactly(
           'Exec[systemctl-daemon-reload-cloudwatch]', 'Exec[configure-cloudwatch-agent]',
           'Service[amazon-cloudwatch-agent]'
@@ -460,7 +474,7 @@ describe 'profile::runnerd_host' do
 
       it 'have no command that names runnerd, its rules or Multipass' do
         commands = agent.grep(%r{\AExec}).map { |ref| catalogue.resource(ref)[:command] }
-        expect(commands.length).to eq(2)
+        expect(commands.length).to eq(3)
         expect(commands.grep(%r{runnerd|multipass})).to eq([])
       end
     end

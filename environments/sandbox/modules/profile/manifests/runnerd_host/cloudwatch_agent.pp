@@ -47,10 +47,12 @@
 # decided: a host whose agent can't be installed, configured or started fails its run, before the call. runnerd doesn't
 # start, no runner registers, the bootstrap ends there, and the group abandons the host. That is what any other failure
 # of the role does. A host that went on would have to hide the failure from the run, or be abandoned all the same, with
-# its runners registered and perhaps at work. An agent that runs and can't send is no failure: it tries again.
+# its runners registered and perhaps at work. `must_run` makes it so in every run, until the agent has taken its config
+# and stays up. An agent that runs and can't send is no failure: it tries again.
 #
 # The agent never restarts runnerd, the rules' unit or multipassd, nor calls the command again: `before` only orders,
-# and a change of its config or its unit refreshes the agent alone. On a host that serves already, the call is skipped.
+# and a change of its config, its package or its unit restarts the agent alone. On a host that serves already, the call
+# is skipped.
 #
 # A JOB CAN WRITE HERE, any text and in any amount. runnerd copies the runner's output to the journal from a file that
 # the job can write to: a line that begins with `[<slot>]` proves nothing about what a runner did. journald's rate limit
@@ -71,6 +73,7 @@ class profile::runnerd_host::cloudwatch_agent (
     # The host's role may publish no metric.
     cloudwatch_namespace => false,
     aws_region           => $aws_region,
+    must_run             => true,
     common_logs          => [
       { 'path' => '/var/log/cloud-init-output.log', 'stream' => 'bootstrap/output' },
       { 'path' => '/var/log/syslog', 'stream' => 'system/syslog' },

@@ -106,6 +106,14 @@ end
       WHY
     end
 
+    # What a role's hosts get beyond the config: a resource more, or a refresh more, reaches them too.
+    it 'applies its config only when the file changes, as before' do
+      is_expected.to contain_exec('configure-cloudwatch-agent').with(refreshonly: true, unless: nil, loglevel: nil)
+      is_expected.not_to contain_exec('cloudwatch-agent-up')
+      is_expected.not_to contain_file('/usr/local/bin/cloudwatch-agent-up')
+      expect(refreshed_by(['Package[amazon-cloudwatch-agent]'])).to eq([])
+    end
+
     it 'aggregates nothing' do
       expect(JSON.parse(content)['metrics']).to include('namespace', 'metrics_collected')
       expect(content).not_to include('aggregation_dimensions')

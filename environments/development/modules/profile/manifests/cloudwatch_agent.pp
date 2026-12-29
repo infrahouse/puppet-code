@@ -18,6 +18,11 @@
 #   config has no metrics section, and the agent publishes none.
 # @param aws_region Region that the agent sends to. undef: the config names none,
 #   and the agent takes the instance's own.
+# @param must_run Whether a run fails unless the agent has taken the config and
+#   stays up, for a role that lets nothing after this class happen without it.
+#   The config is then applied again at every run until the agent has taken it,
+#   and a change of the package restarts the agent. false: a config is applied
+#   only when its file changes, so a run that follows a refused one succeeds.
 # @param common_logs Array of log configs that every service ships [{path, stream}]
 # @param extra_logs Array of service-specific log configs [{path, stream}]
 # @param extra_procstat Array of additional process patterns to monitor
@@ -35,6 +40,7 @@ class profile::cloudwatch_agent (
   String $cloudwatch_log_group,
   Variant[String, Boolean[false]] $cloudwatch_namespace,
   Optional[String[1]] $aws_region = undef,
+  Boolean $must_run             = false,
   Array  $common_logs           = [
     { 'path' => '/var/log/audit/audit.log', 'stream' => 'audit/security' },
     { 'path' => '/var/log/auth.log', 'stream' => 'auth/ssh' },
@@ -130,16 +136,28 @@ class profile::cloudwatch_agent (
     notify  => Exec['configure-cloudwatch-agent'],
   }
 
-  # Configure the CloudWatch agent (triggered by config file changes)
+  # When to configure the agent: when the config file changes, or, for a role with must_run, as long as the agent hasn't
+  # taken the file as it is. fetch-config copies the file into the agent's own directory, and gives the copy its name
+  # only once the agent has validated it: a copy that is the same is a config that was taken. ih-puppet applies every
+  # catalog twice and returns what the second one does, so a refusal that only the first one sees is no failure.
+  # As warnings: Puppet prints a notice to stdout, which cron's `ih-puppet --quiet` drops, and with it the reason.
+  $configure_when = $must_run ? {
+    true  => {
+      'unless'   => "/usr/bin/cmp --silent ${config_file} \
+/opt/aws/amazon-cloudwatch-agent/etc/amazon-cloudwatch-agent.d/file_amazon-cloudwatch-agent.json",
+      'loglevel' => warning,
+    },
+    false => { 'refreshonly' => true },
+  }
   exec { 'configure-cloudwatch-agent':
-    command     => "/opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl \
+    command => "/opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl \
 -a fetch-config -m ec2 -c file:${config_file}",
-    refreshonly => true,
-    require     => [
+    require => [
       File['/etc/aws'],
       User['cwagent'],
     ],
-    notify      => Service['amazon-cloudwatch-agent'],
+    notify  => Service['amazon-cloudwatch-agent'],
+    *       => $configure_when,
   }
 
   # Manage the CloudWatch agent service
@@ -155,4 +173,26 @@ class profile::cloudwatch_agent (
     subscribe => Exec['systemctl-daemon-reload-cloudwatch'],
   }
 
+  if $must_run {
+    Package['amazon-cloudwatch-agent'] ~> Service['amazon-cloudwatch-agent']
+
+    file { '/usr/local/bin/cloudwatch-agent-up':
+      ensure => file,
+      owner  => 'root',
+      group  => 'root',
+      mode   => '0755',
+      source => 'puppet:///modules/profile/cloudwatch_agent/cloudwatch-agent-up.sh',
+    }
+
+    # The service's start succeeds before the agent has read its config: see the script.
+    exec { 'cloudwatch-agent-up':
+      command  => '/usr/local/bin/cloudwatch-agent-up 30',
+      unless   => '/usr/local/bin/cloudwatch-agent-up',
+      loglevel => warning,
+      require  => [
+        File['/usr/local/bin/cloudwatch-agent-up'],
+        Service['amazon-cloudwatch-agent'],
+      ],
+    }
+  }
 }
