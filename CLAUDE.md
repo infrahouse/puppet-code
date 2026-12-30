@@ -102,6 +102,11 @@ No Makefile target may be named `test` or `check`: debhelper would run it in the
 These classes, their files, templates and specs are the same in the three profile trees (`modules/profile` and the
 development and sandbox environments' `modules/profile`). Change them together.
 
+When the rendered config of the CloudWatch agent changes, the agent restarts on every host of that role once the package
+arrives. The specs hold the configs of `github_runner`, `jumphost`, `openvpn_server` and `terraformer` to a digest, byte
+for byte: a digest is changed only when that is what the change is for. The one of `runnerd_host` they compare as parsed
+JSON, so a change of its white space alone passes there, and restarts the agent all the same.
+
 ### Building Packages
 
 Build a Debian package:
@@ -206,6 +211,8 @@ Key technical profiles:
 - `letsencrypt`: Let's Encrypt SSL certificates
 - `postfix`: Mail server configuration
 - `elastic/*`: Elasticsearch components (config, service, TLS, backups, etc.)
+- `cloudwatch_agent`: the shared class of AWS's CloudWatch agent, which the roles' own `cloudwatch_agent` classes wrap.
+  With `cloudwatch_namespace => false` it ships logs only
 - `github_runner/*`: GitHub Actions runner components (user, registration, service, CloudWatch agent)
 - `github_runner::cloudwatch_agent`: ships the runner host's logs and metrics, disk use per host and per Auto Scaling
   group among them. The fact `github_runner` turns it on, with the log group in `cloudwatch_log_group`. Its header is
@@ -215,3 +222,7 @@ Key technical profiles:
   of runnerd, its rules' unit or multipassd: the catalog has no resource for them, on purpose, and nothing may notify
   the call. Changed settings and a new `runnerd_commit` reach new hosts only
 - `runnerd_host/*`: the drain on the Auto Scaling group's termination, and the release repository's one source
+- `runnerd_host::cloudwatch_agent`: ships the host's logs, the bootstrap's output and syslog among them, to its pool's
+  CloudWatch log group, and no metric. The `runnerd` fact turns it on, with the log group in `cloudwatch_log_group`. The
+  agent runs before the call to `ih-github runnerd-host`, so a host whose call fails leaves its reasons in the group.
+  Its header is the contract with terraform-aws-actions-runner, and names the failures that don't get there

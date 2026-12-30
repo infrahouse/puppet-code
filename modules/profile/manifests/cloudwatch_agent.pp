@@ -4,7 +4,8 @@
 # - CloudWatch agent package, user, and service
 # - Systemd drop-in for supplementary groups (adm group for log access)
 # - Monitoring script
-# - Common logs and metrics configuration
+# - Common logs and metrics configuration. A role whose hosts may publish no
+#   metric gets a config with logs only: see cloudwatch_namespace.
 #
 # Service-specific classes should include this class and pass their
 # extra_logs and extra_procstat parameters for service-specific collection.
@@ -13,7 +14,16 @@
 # that use this class, so a parameter's default leaves the config as it is.
 #
 # @param cloudwatch_log_group CloudWatch log group name (required)
-# @param cloudwatch_namespace CloudWatch metrics namespace (required)
+# @param cloudwatch_namespace CloudWatch metrics namespace (required). false: the
+#   config has no metrics section, and the agent publishes none.
+# @param aws_region Region that the agent sends to. undef: the config names none,
+#   and the agent takes the instance's own.
+# @param must_run Whether a run fails unless the agent was started with the
+#   config as it is and stays up, for a role that lets nothing after this class
+#   happen without it. Every run then tries again whatever is missing, and a
+#   change of the package restarts the agent. false: each step is taken once,
+#   when its file changes, so a run that follows a failed one succeeds.
+# @param common_logs Array of log configs that every service ships [{path, stream}]
 # @param extra_logs Array of service-specific log configs [{path, stream}]
 # @param extra_procstat Array of additional process patterns to monitor
 # @param common_procstat Array of process patterns that every service monitors.
@@ -28,7 +38,17 @@
 #
 class profile::cloudwatch_agent (
   String $cloudwatch_log_group,
-  String $cloudwatch_namespace,
+  Variant[String, Boolean[false]] $cloudwatch_namespace,
+  Optional[Pattern[/\A[a-z0-9-]+\z/]] $aws_region = undef,
+  Boolean $must_run             = false,
+  Array  $common_logs           = [
+    { 'path' => '/var/log/audit/audit.log', 'stream' => 'audit/security' },
+    { 'path' => '/var/log/auth.log', 'stream' => 'auth/ssh' },
+    { 'path' => '/var/log/syslog', 'stream' => 'system/syslog' },
+    { 'path' => '/var/log/kern.log', 'stream' => 'system/kernel' },
+    { 'path' => '/var/log/dpkg.log', 'stream' => 'system/packages' },
+    { 'path' => '/opt/aws/amazon-cloudwatch-agent/logs/amazon-cloudwatch-agent.log', 'stream' => 'cloudwatch/agent' },
+  ],
   Array  $extra_logs            = [],
   Array  $extra_procstat        = [],
   Array  $common_procstat       = ['auditd'],
@@ -37,16 +57,6 @@ class profile::cloudwatch_agent (
   String $config_file           = '/etc/aws/amazon-cloudwatch-agent.json',
   Array[Array[String[1]]] $aggregation_dimensions = [],
 ) {
-
-  # Common logs collected by all services
-  $common_logs = [
-    { 'path' => '/var/log/audit/audit.log', 'stream' => 'audit/security' },
-    { 'path' => '/var/log/auth.log', 'stream' => 'auth/ssh' },
-    { 'path' => '/var/log/syslog', 'stream' => 'system/syslog' },
-    { 'path' => '/var/log/kern.log', 'stream' => 'system/kernel' },
-    { 'path' => '/var/log/dpkg.log', 'stream' => 'system/packages' },
-    { 'path' => '/opt/aws/amazon-cloudwatch-agent/logs/amazon-cloudwatch-agent.log', 'stream' => 'cloudwatch/agent' },
-  ]
 
   # Merge common + service-specific
   $all_logs = $common_logs + $extra_logs
@@ -151,4 +161,43 @@ class profile::cloudwatch_agent (
     subscribe => Exec['systemctl-daemon-reload-cloudwatch'],
   }
 
+  # Everything above acts on a change that it sees once. ih-puppet applies every catalog twice and returns what the
+  # second one does, so a refused config or a failed restart that only the first one sees is no failure. The script
+  # knows what the agent was started with, and does again whatever is missing.
+  if $must_run {
+    Package['amazon-cloudwatch-agent'] ~> Service['amazon-cloudwatch-agent']
+
+    file { '/usr/local/bin/cloudwatch-agent-up':
+      ensure => file,
+      owner  => 'root',
+      group  => 'root',
+      mode   => '0755',
+      source => 'puppet:///modules/profile/cloudwatch_agent/cloudwatch-agent-up.sh',
+      before => Service['amazon-cloudwatch-agent'],
+    }
+
+    # With `-`: an agent whose start couldn't be noted starts all the same, and the script restarts it.
+    file { '/etc/systemd/system/amazon-cloudwatch-agent.service.d/must-run.conf':
+      ensure  => file,
+      owner   => 'root',
+      group   => 'root',
+      mode    => '0644',
+      content => "[Service]\nExecStartPre=-/usr/local/bin/cloudwatch-agent-up record\n",
+      require => File['/etc/systemd/system/amazon-cloudwatch-agent.service.d'],
+      notify  => Exec['systemctl-daemon-reload-cloudwatch'],
+    }
+
+    # As warnings: Puppet prints a notice to stdout, which cron's `ih-puppet --quiet` drops, and with it the reason.
+    # The script has its own limits, 10 and 40 seconds. Puppet's is only for one that hangs all the same.
+    exec { 'cloudwatch-agent-up':
+      command  => '/usr/local/bin/cloudwatch-agent-up apply',
+      unless   => '/usr/local/bin/cloudwatch-agent-up check',
+      timeout  => 60,
+      loglevel => warning,
+      require  => [
+        File['/usr/local/bin/cloudwatch-agent-up'],
+        Service['amazon-cloudwatch-agent'],
+      ],
+    }
+  }
 }

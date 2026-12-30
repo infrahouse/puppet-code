@@ -131,8 +131,8 @@ describe 'profile::runnerd_host' do
     end
   end
 
-  # What the drain needs is Puppet's to check. The rest of the fact is the command's, and only the command's: one
-  # mistake never gets two messages.
+  # What the drain and the logs' agent need is Puppet's to check. The rest of the fact is the command's, and only the
+  # command's: one mistake never gets two messages.
   describe 'the fact' do
     drains = ['aws_region', 'asg_name', 'termination_hook_name']
 
@@ -158,6 +158,19 @@ describe 'profile::runnerd_host' do
       end
     end
 
+    # Not taken for a host without a log group: the pool asked for logs, and nobody would see that there are none.
+    [3, true, ['/runnerd/a'], { 'name' => '/runnerd/a' }].each do |wrong|
+      context "with #{wrong.inspect} for cloudwatch_log_group" do
+        let(:runnerd) { runnerd_fact.merge('cloudwatch_log_group' => wrong) }
+
+        it do
+          is_expected.to compile.and_raise_error(
+            %r{The fact 'runnerd' is wrong: cloudwatch_log_group must be a string, got (Integer|Boolean|Array|Hash)},
+          )
+        end
+      end
+    end
+
     context 'with two wrong keys' do
       let(:runnerd) { runnerd_fact.merge('asg_name' => ['a'], 'termination_hook_name' => '') }
 
@@ -168,7 +181,7 @@ describe 'profile::runnerd_host' do
       end
     end
 
-    (runnerd_fact.keys - drains).each do |key|
+    (runnerd_fact.keys - drains - ['cloudwatch_log_group']).each do |key|
       [{}, { key => nil }, { key => '' }, { key => { 'wrong' => 'type' } }].each do |instead|
         context "with #{instead.empty? ? 'no such key' : instead[key].inspect} for #{key}" do
           let(:runnerd) { runnerd_fact.reject { |name, _| name == key }.merge(instead) }
@@ -358,6 +371,128 @@ describe 'profile::runnerd_host' do
       drop_in = '/etc/systemd/system/runnerd.service.d/50-runnerd-drain.conf'
       is_expected.to contain_file(drop_in).that_notifies('Exec[runnerd-drain-daemon-reload]')
       expect(content_of(drop_in).lines.map(&:chomp).last(2)).to eq(['[Unit]', "ConditionPathExists=!#{marker}"])
+    end
+  end
+
+  describe 'the logs' do
+    # What a host has of the agent, whatever kind of resource it is.
+    let(:about_the_agent) { catalogue.resources.map(&:ref).grep(%r{cloudwatch|cwagent|/etc/aws\b}i) }
+
+    # nil: a null inside a structured fact, of which Puppet makes an empty string on a host.
+    { 'no log group' => {}, 'a null' => { 'cloudwatch_log_group' => nil },
+      'an empty string' => { 'cloudwatch_log_group' => '' } }.each do |what, key|
+      context "with #{what} in the fact" do
+        let(:runnerd) { runnerd_fact.reject { |name, _| name == 'cloudwatch_log_group' }.merge(key) }
+
+        it { is_expected.to compile.with_all_deps }
+
+        it 'stay on the host: it has nothing of the agent' do
+          expect(about_the_agent).to eq([])
+        end
+      end
+    end
+
+    context 'with a log group in the fact' do
+      let(:content) { content_of('/etc/aws/amazon-cloudwatch-agent.json') }
+      let(:agent_config) { JSON.parse(content) }
+      let(:group) { '/runnerd/actions-runner-runnerd-AbC123' }
+      let(:agent) { resources_of('Class[Profile::Cloudwatch_agent]') }
+
+      it 'are shipped by the agent, which runs and starts at boot' do
+        is_expected.to contain_package('amazon-cloudwatch-agent').with_ensure('installed')
+        is_expected.to contain_service('amazon-cloudwatch-agent').with(ensure: 'running', enable: true)
+      end
+
+      # The whole config: a section more, metrics or a retention, and the agent makes calls that the host's role can't.
+      it 'are these files, to these streams of the group' do
+        streams = {
+          '/var/log/cloud-init-output.log' => 'bootstrap/output',
+          '/var/log/syslog' => 'system/syslog',
+          '/var/log/auth.log' => 'auth/ssh',
+          '/var/log/dpkg.log' => 'system/packages',
+          '/opt/aws/amazon-cloudwatch-agent/logs/amazon-cloudwatch-agent.log' => 'cloudwatch/agent',
+        }
+        files = streams.map do |path, stream|
+          {
+            'file_path' => path,
+            'log_group_name' => group,
+            'log_stream_name' => "{instance_id}/#{stream}",
+            'timezone' => 'UTC',
+          }
+        end
+        expect(agent_config).to eq(
+          'agent' => {
+            'region' => 'us-west-1',
+            'metrics_collection_interval' => 60,
+            'run_as_user' => 'cwagent',
+            'buffer_time' => 10_000,
+          },
+          'logs' => {
+            'logs_collected' => { 'files' => { 'collect_list' => files } },
+            'log_stream_name' => '{instance_id}/default',
+          },
+        )
+      end
+
+      it 'come with no metric and no retention: the host\'s role may set neither' do
+        expect(content).not_to match(%r{"metrics"|"metrics_collected"|retention_in_days|aws:AutoScalingGroupName})
+      end
+
+      it 'are read by the agent before the command is called' do
+        ['Package[amazon-cloudwatch-agent]', 'File[/etc/aws/amazon-cloudwatch-agent.json]',
+         'Exec[configure-cloudwatch-agent]', 'Service[amazon-cloudwatch-agent]',
+         'Exec[cloudwatch-agent-up]'].each do |before|
+          is_expected.to contain_exec('runnerd-host').that_requires(before)
+        end
+      end
+
+      # Each by itself: a check that starts from all of them passes as long as one still restarts the agent.
+      # refreshed_by() sees what the catalog's graph has, so also what a class or a stage passes on.
+      {
+        'its config' => ['File[/etc/aws/amazon-cloudwatch-agent.json]', ['Exec[configure-cloudwatch-agent]']],
+        'its unit\'s drop-in' => ['File[/etc/systemd/system/amazon-cloudwatch-agent.service.d/groups.conf]',
+                                  ['Exec[systemctl-daemon-reload-cloudwatch]']],
+        'its package' => ['Package[amazon-cloudwatch-agent]', []],
+        'its unit\'s other drop-in' => ['File[/etc/systemd/system/amazon-cloudwatch-agent.service.d/must-run.conf]',
+                                        ['Exec[systemctl-daemon-reload-cloudwatch]']],
+      }.each do |what, (changed, on_the_way)|
+        it "restart the agent, and nothing else, for a change of #{what}" do
+          expect(agent).to include(changed)
+          expect(refreshed_by([changed])).to match_array(on_the_way + ['Service[amazon-cloudwatch-agent]'])
+        end
+      end
+
+      it 'restart nothing else, whatever of the agent changes' do
+        expect(refreshed_by(agent)).to contain_exactly(
+          'Exec[systemctl-daemon-reload-cloudwatch]', 'Exec[configure-cloudwatch-agent]',
+          'Service[amazon-cloudwatch-agent]'
+        )
+      end
+
+      # They go into the config as they are, between quotes.
+      {
+        'a quote in the log group' => ['cloudwatch_log_group', '/runnerd/a"b'],
+        'a backslash in the log group' => ['cloudwatch_log_group', '/runnerd/a\\b'],
+        'a newline after the log group' => ['cloudwatch_log_group', "/runnerd/a\n"],
+        'a quote in the region' => ['aws_region', 'us-west-1"'],
+        'a newline after the region' => ['aws_region', "us-west-1\n"],
+      }.each do |what, (key, value)|
+        context "and #{what}" do
+          let(:runnerd) { runnerd_fact.merge(key => value) }
+
+          it { is_expected.to compile.and_raise_error(%r{parameter '#{key}' expects a match for Pattern}) }
+        end
+      end
+
+      it 'would show in the check above, if they did' do
+        expect(refreshed_by(['File[/etc/runnerd/drain.env]'])).to eq(['Service[runnerd-drain.service]'])
+      end
+
+      it 'have no command that names runnerd, its rules or Multipass' do
+        commands = agent.grep(%r{\AExec}).map { |ref| catalogue.resource(ref)[:command] }
+        expect(commands.length).to eq(3)
+        expect(commands.grep(%r{runnerd|multipass})).to eq([])
+      end
     end
   end
 

@@ -8,7 +8,8 @@
 # /etc/runnerd/runnerd.json, is the command's too.
 #
 # What is Puppet's: the command's settings, the call, and what has to be there before runnerd's first start: the drain,
-# needrestart's exemptions and UTC.
+# needrestart's exemptions and UTC. And the CloudWatch agent, which ships the host's logs if the fact names a log group:
+# see profile::runnerd_host::cloudwatch_agent. It runs before the call, so what the call prints outlives the host.
 #
 # NEVER A RESTART. runnerd holds the sessions of the running jobs, and it needs the rules' unit and multipassd: a
 # restart of any of the three drains runnerd first, for as long as its longest job. So Puppet has no resource for them:
@@ -33,9 +34,10 @@ class profile::runnerd_host (
     default => fail("The fact 'runnerd' must be a Hash, got ${type($facts['runnerd'], 'generalized')}"),
   }
 
-  # decided: Puppet checks the three keys that the drain needs, and nothing else of the fact. If one is wrong, there is
-  # no catalog, and so no call. The other keys are the command's to check: it knows which ones this host needs, and
-  # names every one that is missing or wrong. So one mistake never gets two messages.
+  # decided: Puppet checks the three keys that the drain needs and the one that is only its own, the log group, and
+  # nothing else of the fact. If one is wrong, there is no catalog, and so no call. The other keys are the command's to
+  # check: it knows which ones this host needs, and names every one that is missing or wrong. So one mistake never gets
+  # two messages.
   $drain_problems = ['aws_region', 'asg_name', 'termination_hook_name'].map |$key| {
     $runnerd[$key] ? {
       String[1] => undef,
@@ -45,8 +47,18 @@ class profile::runnerd_host (
       default   => "${key} must be a string, got ${type($runnerd[$key], 'generalized')}",
     }
   }.filter |$problem| { $problem =~ NotUndef }
-  unless empty($drain_problems) {
-    fail("The fact 'runnerd' is wrong: ${join($drain_problems, '; ')}")
+
+  # decided: a host may have no log group, and then ships nothing. A value that is no string is a mistake, and not taken
+  # for none: the pool asked for logs, and nobody would see that there are none.
+  $log_group = $runnerd['cloudwatch_log_group']
+  $log_group_problems = $log_group ? {
+    Optional[String] => [],
+    default          => ["cloudwatch_log_group must be a string, got ${type($log_group, 'generalized')}"],
+  }
+
+  $problems = $drain_problems + $log_group_problems
+  unless empty($problems) {
+    fail("The fact 'runnerd' is wrong: ${join($problems, '; ')}")
   }
 
   $instance_id = $facts.dig('ec2_metadata', 'instance-id')
@@ -56,6 +68,14 @@ class profile::runnerd_host (
 
   class { 'profile::runnerd_host::release_source':
     stage => init,
+  }
+
+  # Not only `if $log_group`: an empty string is true in Puppet, and that is what it makes of a null in the fact.
+  if $log_group =~ String[1] {
+    class { 'profile::runnerd_host::cloudwatch_agent':
+      cloudwatch_log_group => $log_group,
+      aws_region           => $runnerd['aws_region'],
+    }
   }
 
   class { 'profile::runnerd_host::drain':

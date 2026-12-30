@@ -6,10 +6,12 @@
   Service-specific customization is done via parameters:
     - extra_logs: additional log files to collect
     - extra_procstat: additional process patterns to monitor
+    - common_logs: log files every service collects
     - common_procstat: process patterns every service monitors
     - aggregation_dimensions: dimensions to aggregate every metric on
 
-  Metrics are common to all services (CPU, memory, disk, etc.).
+  Metrics (CPU, memory, disk, etc.) are common to all services that publish any:
+  one with @cloudwatch_namespace false ships logs only.
   The only service-specific metrics are procstat patterns.
   If service-specific metrics are needed in the future, add extra_metrics parameter.
 
@@ -19,17 +21,26 @@
 
   Variables:
     @cloudwatch_log_group - CloudWatch log group name
-    @cloudwatch_namespace - CloudWatch metrics namespace
+    @cloudwatch_namespace - CloudWatch metrics namespace, or false for no metrics
+    @aws_region - region the agent sends to, or undef
     @environment - Puppet built-in variable
     @all_logs - merged array of common + extra logs
     @all_procstat - merged array of common + extra procstat patterns
     @aggregation_dimensions - array of arrays of dimension names
 
   @all_procstat and @aggregation_dimensions write their section only when
-  they aren't empty.
+  they aren't empty, @aws_region its line only when it is set, and the metrics
+  section is there only with a namespace.
+
+  A change of what this renders restarts the agent on every host of the roles that
+  use it. The specs hold the configs of github_runner, jumphost, openvpn_server and
+  terraformer to a digest, and compare the one of runnerd_host as parsed JSON.
 -%>
 {
   "agent": {
+<% if @aws_region -%>
+    "region": "<%= @aws_region %>",
+<% end -%>
     "metrics_collection_interval": 60,
     "run_as_user": "cwagent",
     "buffer_time": 10000
@@ -50,6 +61,7 @@
       }
     },
     "log_stream_name": "{instance_id}/default"
+<% if @cloudwatch_namespace -%>
   },
   "metrics": {
     "namespace": "<%= @cloudwatch_namespace %>",
@@ -228,5 +240,6 @@
       "InstanceId": "${aws:InstanceId}",
       "AutoScalingGroupName": "${aws:AutoScalingGroupName}"
     }
+<% end -%>
   }
 }
